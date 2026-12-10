@@ -45,7 +45,7 @@
       </div>
     </section>
 
-    <div class="banner banner-demo" id="demo" hidden style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:6px 10px"><button type="button" class="btn" id="demo-block">Next recorded block</button><span style="flex:1 1 auto;color:var(--muted);font-size:12px">Recorded 28&nbsp;Nov&nbsp;2026 · addresses replaced · read-only</span><a href="https://github.com/benunskilled/peer-lab" style="color:var(--muted);font-size:12px;text-decoration:none;white-space:nowrap">Get Peer Lab &#8599;</a></div>
+    <div class="banner banner-demo" id="demo" hidden style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:6px 10px"><button type="button" class="btn" id="demo-block">Next recorded block</button><span style="flex:1 1 auto;color:var(--muted);font-size:12px">Recorded 10&nbsp;Dec&nbsp;2026 · addresses replaced · read-only</span><a href="https://github.com/benunskilled/peer-lab" style="color:var(--muted);font-size:12px;text-decoration:none;white-space:nowrap">Get Peer Lab &#8599;</a></div>
     <!-- Fixed at the foot of the screen: up in the page, a reader down in the
          lists never saw that the page had stopped or could not reach the list. -->
     <div class="bottom-bars">
@@ -136,6 +136,9 @@
         <button type="button" class="legend-pick" data-group="outbound" aria-pressed="true" title="Show or hide outbound peers on the map"><span class="swatch s-outbound"></span>Outbound</button>
         <button type="button" class="legend-pick" data-group="manual" aria-pressed="true" title="Show or hide manual peers on the map"><span class="swatch s-manual"></span>Manual</button>
         <span><span class="swatch s-home"></span>Your node</span>
+        <!-- A struck-through group read like a fault to someone who never
+             tapped one (01.12.2026). -->
+        <span class="legend-hint">Select a group to show or hide it</span>
       </div>
     </section>
 
@@ -150,7 +153,7 @@
           <li><b class="hb">📡</b> Gets new blocks from you without asking (you are its high-bandwidth peer)</li>
           <li><b class="star">★</b> Delivered the newest block first</li>
           <li><b class="addr-txt delivered">green address</b> Has delivered a block first</li>
-          <li><b>35/70</b> First/Blocks: delivered the block first 35 times, out of the 70 blocks it was connected for</li>
+          <li><b>35 of 70</b> First/Blocks: delivered the block first 35 times, out of the 70 blocks it was connected for</li>
           <li><b class="never-mark">⊘</b> Passes no blocks on, e.g. a wallet (never first)</li>
           <li><span class="kind disg">Disguised</span> Probably not the software it says it is</li>
           <li><span class="kind lion">LinkingLion</span> On 0xB10C's list of spy nodes</li>
@@ -170,9 +173,9 @@
       nothing at all - no row, no addnode, no disconnected session.
     -->
     <section class="card panel">
-      <h2>Add a Peer</h2>
+      <h2>Add a peer</h2>
       <p class="panel-note">
-        <strong>Add &amp; Keep</strong> makes a peer manual and locks it: once it has connected, it keeps its
+        <strong>Add &amp; keep</strong> makes a peer manual and locks it: once it has connected, it keeps its
         slot even while offline. The lock above undoes that.
       </p>
       <form id="manual-add-form" class="inline-form">
@@ -185,7 +188,7 @@
           required
         />
         <button type="button" id="manual-test-button" class="secondary">Test</button>
-        <button type="submit">Add &amp; Keep</button>
+        <button type="submit">Add &amp; keep</button>
       </form>
       <div id="manual-add-result" class="hint"></div>
     </section>
@@ -225,7 +228,10 @@
         <p class="region-picks" id="slot-book-regions"></p>
         <p class="hint" id="slot-pick-note"></p>
       </div>
-      <h3>Log</h3>
+      <!-- Folded while Slot Fill is off: then the log is history, and its
+           last lines ("Removed by hand") read like a fault (01.12.2026). -->
+      <details class="rot-log" id="rotation-log-fold">
+      <summary><h3>Log</h3></summary>
       <div class="table-wrap">
         <table id="rotation-log-table" class="rotation-log-table">
           <thead>
@@ -242,6 +248,7 @@
       <div class="inline-form">
         <button type="button" id="rotation-log-toggle" class="link" hidden></button>
       </div>
+      </details>
     </section>
 
     <section class="card panel" id="stratum-race">
@@ -254,11 +261,10 @@
       </div>
       <!-- While it is off: the race is not for miners alone, and which pool
            app needs setting up first (Umbrel's notes for each app). -->
-      <p class="hint" id="pool-no-miner" hidden>No miner needed: install a pool app on this Umbrel and race your own node against public pools.<br>
-        Every pool app works right away, except DATUM: it needs a Bitcoin address first.</p>
+      <p class="hint" id="pool-no-miner" hidden>No miner needed, and no pool app either: switch it on and "Find your fastest pool" tests the public pools against each other.<br>
+        With a pool app on this Umbrel you also see where your own pool stands. Every pool app works right away, except DATUM: it needs a Bitcoin address first.<br>
+        Pools are reached directly, not over Tor: each pool sees your public IP address, even if Bitcoin Core runs over Tor only.</p>
       <div id="stratum-body">
-      <!-- Your own pool first, above the list (27.11.2026): a pool app on this
-           Umbrel, or any pool by hand. Below 128 rows it went unseen. -->
       <div class="pick-own">
       <div class="inline-form" id="pool-templates">
         <span class="hint">Local Umbrel pool:</span>
@@ -288,14 +294,31 @@
           title="The stratum port inside the pool's container, not the one your miner uses on your network. The buttons above fill it in."
           required
         />
-        <button type="submit">Add Pool</button>
+        <button type="submit">Add pool</button>
         <span id="pool-add-result" class="hint"></span>
       </form>
       </div>
+      <!-- "Find your fastest pool" (lib/stratum-auto.js): a test run over the
+           whole public list. Below the own pool: that is entered first. While it is on the owner only watches; the choice
+           below and the table's switches are hidden. -->
+      <div class="auto-box">
+        <label class="switch-label" for="auto-toggle">
+          <input type="checkbox" id="auto-toggle" />
+          Find your fastest pool
+        </label>
+        <div class="auto-ask" id="auto-ask" hidden>
+          <div class="rt-switch auto-kind" id="auto-kind" role="group" aria-label="Pools to test"></div>
+          <span id="auto-ask-text"></span>
+          <span class="auto-ask-btns"><button type="button" id="auto-yes">Start</button><button type="button" class="secondary" id="auto-no">Cancel</button></span>
+        </div>
+        <div class="auto-card" id="auto-card" hidden></div>
+      </div>
+      <!-- Your own pool first, above the list (27.11.2026): a pool app on this
+           Umbrel, or any pool by hand. Below 128 rows it went unseen. -->
       <!-- The public pools to race, by country (data/stratum-pools.json). A
            fresh install has none ticked; older installs see theirs ticked. -->
       <details class="pool-pick how" id="pool-pick">
-        <summary><span>Choose pools</span><span class="pick-sum" id="pool-pick-sum"></span><span class="pick-found" id="pool-pick-found"></span></summary>
+        <summary><span>Choose pools</span><span class="pick-sum" id="pool-pick-sum"></span></summary>
         <div class="rt-switch pick-kind" id="pool-pick-kind" role="group" aria-label="Kind">
           <button type="button" data-action="pool-kind" data-kind="racing">Racing</button>
           <button type="button" data-action="pool-kind" data-kind="all">All</button>
@@ -320,19 +343,24 @@
             <tr>
               <th>Pool</th>
               <th data-drop="3">Host:Port</th>
-              <th title="How often this pool sent the first job for a new block">Wins</th>
-              <th title="Wins out of the blocks it was raced for">Win %</th>
-              <th data-card="Last" title="How long after the first pool's job this pool's job came, for the newest block">Last block</th>
+              <th class="auto-col" data-card="vs yours" title="Sooner (−) or later (+) than your pool, on the same blocks.">vs yours</th>
+              <th class="pool-wins" title="How often this pool sent the first job for a new block (during a test run: on its own test blocks; your pool on every block of the run)">Wins</th>
+              <th class="pool-winpct" title="Wins out of the blocks it was raced for">Win %</th>
+              <th class="auto-blocks" data-card="Blocks" title="Test blocks so far, of the ones every pool gets">Blocks</th>
+              <th class="pool-last" data-card="Last" title="How long after the first pool's job this pool's job came, for the newest block">Last block</th>
               <th data-card="Avg" title="How long after the first pool's job this pool's job came, on average over the range">Average</th>
               <th data-drop="1" title="New blocks this pool was raced for in the range">Seen</th>
               <th data-drop="1" title="Blocks it sent no job for within the race's time">Miss</th>
-              <th>Enabled</th>
-              <th></th>
+              <th class="pool-act">Enabled</th>
+              <th class="pool-act"></th>
             </tr>
           </thead>
-          <tbody><tr class="skeleton" aria-hidden="true"><td colspan="10"><i></i><i></i></td></tr><tr class="skeleton" aria-hidden="true"><td colspan="10"><i></i><i></i></td></tr><tr class="skeleton" aria-hidden="true"><td colspan="10"><i></i><i></i></td></tr></tbody>
+          <tbody><tr class="skeleton" aria-hidden="true"><td colspan="12"><i></i><i></i></td></tr><tr class="skeleton" aria-hidden="true"><td colspan="12"><i></i><i></i></td></tr><tr class="skeleton" aria-hidden="true"><td colspan="12"><i></i><i></i></td></tr></tbody>
         </table>
       </div>
+      <button type="button" id="pool-table-toggle" class="link" hidden></button>
+      <!-- Which blockmintxfee suits the pool app here, from this node's own blocks. -->
+      <div class="fee-advice" id="fee-advice" hidden></div>
       </div>
     </section>
 
@@ -340,6 +368,7 @@
     <section class="card panel spaced" id="traffic-card">
       <h2>Traffic <span class="hint fold-sum" id="traffic-sum"></span></h2>
       <div id="traffic-totals" class="traffic-totals"></div>
+      <p id="traffic-helped" class="hint traffic-helped"></p>
       <div id="traffic-chart" class="traffic-chart" role="img" aria-label="Traffic per day, last 30 days"></div>
       <p class="hint">Updated hourly from Core's byte counters.</p>
     </section>

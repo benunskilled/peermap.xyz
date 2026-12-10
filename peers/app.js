@@ -103,6 +103,13 @@
       onOpening: id === "map" ? () => window.dispatchEvent(new Event("resize")) : null,
     });
   }
+  // The first time, every card is folded (09.12.2026), the tables' groups
+  // too: the page opens as a list of titles. Once, then as the reader left it.
+  if (store.get("peerlab.allFolded") == null) {
+    store.set("peerlab.allFolded", "1");
+    for (const id of ["map", "key", ...GROUPS.map((g) => "group-" + g)]) folded.add(id);
+    store.set(FOLD_KEY, JSON.stringify([...folded]));
+  }
   foldable($("mapCard"), $("mapHead"), "map");
   // The legend: folded the first time, on every width (14.11.2026: open, it
   // stood between the map and the tables on every visit); after that it stays
@@ -386,10 +393,11 @@
     if (own) {
       const v = row("Your pool", span("b-own", own.label), " ");
       if (own.miss || own.latency_ms == null) v.append(span("miss", "no job for this block"));
-      else {
+      // Alone in the race: first of one says nothing (08.12.2026).
+      else if (entries.length > 1) {
         const place = entries.indexOf(entries.find((e) => e === own)) + 1;
         const best = entries[0], next = entries.find((e) => e !== own);
-        const ms = (x) => Math.max(0, Math.round(x)) + "\u00a0ms";
+        const ms = (x) => window.peerLab.fmtMs(Math.max(0, x));
         v.append(span("b-place", ordinal(place)),
           place === 1
             ? (next ? ` \u00b7 ${ms(next.latency_ms - own.latency_ms)} ahead of ${next.label.replace(/ /g, "\u00a0")}` : "")
@@ -541,9 +549,9 @@
     line.title = RECON_WHY;
     if (view === "block") {
       line.textContent = {
-        mempool: "Rebuilt from what your node already had, nothing was missing",
-        asked: `Your node had to ask for missing transactions: ${kB(b.recon_missing_bytes || 0)}` + shareOfBlock(b),
-        full: "Downloaded in full, not rebuilt",
+        mempool: "This block was rebuilt from what your node already had, nothing was missing",
+        asked: `For this block, your node had to ask for missing transactions: ${kB(b.recon_missing_bytes || 0)}` + shareOfBlock(b),
+        full: "This block was downloaded in full, not rebuilt",
         unclear: "Not clear for this block",
       }[b.recon] || "Not measured for this block";
     } else {
@@ -558,6 +566,28 @@
       if (w.blocks < 100) line.appendChild(n);
     }
     box.appendChild(line);
+    // What asking cost here, and the setting that can spare some of it:
+    // always there, whichever view (02.12.2026).
+    const tip = document.createElement("p");
+    tip.className = "recon-tip";
+    // How often, as a count: "45 of the last 100", not only a share (02.12.2026).
+    // What asking cost here: one round trip to the peer that sent the block,
+    // its ping (03.12.2026) - not how much later such blocks came, which is
+    // mostly how full they are. This node's own numbers stand out, in the
+    // text's colour like in every grey sentence (07.12.2026).
+    const ping = last && last.asked_ping_ms;
+    const hl = (t) => { const b = document.createElement("span"); b.className = "hl"; b.textContent = t; return b; };
+    if (last && last.asked != null) {
+      tip.append("Core had to ask for missing transactions (getblocktxn) on ", hl(last.asked.toLocaleString("en-US")), " of the last ", hl(last.blocks.toLocaleString("en-US")), " blocks");
+      // The ping and a little more: Core still checks what came back.
+      if (ping != null) tip.append(": each time one more round trip to the peer, a ping of about ", hl(window.peerLab.fmtMs(ping)), " here plus checking the missing transactions");
+      tip.append(". ");
+    }
+    tip.append("Bitcoin Core keeps only 100 rejected or replaced transactions for rebuilding blocks by default (blockreconstructionextratxn). A larger value, e.g. 10000, can save some of these requests if your node had the missing transactions earlier, and uses a little more memory: Bitcoin Node app \u2192 Settings \u2192 Advanced, add ");
+    const code = document.createElement("code");
+    code.textContent = "blockreconstructionextratxn=10000";
+    tip.append(code, ". Saving restarts Bitcoin Core.");
+    box.appendChild(tip);
   }
 
   // The line is parts, not words: "mined by Foundry USA" moves to the next
@@ -665,7 +695,7 @@
   const firstJobWords = (win, stops) => {
     const core = stops.find((st) => st.kind === "core");
     const d = core ? Math.round(core.t - win.t) : 0;
-    return d === 0 ? "same moment as your node" : Math.abs(d) + " ms " + (d > 0 ? "before" : "after") + " your node";
+    return d === 0 ? "same moment as your node" : window.peerLab.fmtMs(Math.abs(d)) + " " + (d > 0 ? "before" : "after") + " your node";
   };
 
   // Which route the card shows: this block, or the typical one. Remembered
@@ -719,7 +749,9 @@
     if (b.template_ms != null) {
       stops.push({ kind: "tpl", t: s.core_ms + b.template_ms, name: "Template", sub: ["ready in Core"], tx: b.template_tx });
     }
-    if (own) stops.push({ kind: "own", t: own.latency_ms, name: own.label, sub: ["your job"] });
+    // Three blocks in four have their template read later, untimed (relay
+    // profiler): no Template stop then, but the job stretch keeps its size.
+    if (own) stops.push({ kind: "own", t: own.latency_ms, name: own.label, sub: ["your job"], ...(b.template_ms == null && b.template_tx != null ? { tplTx: b.template_tx } : {}) });
     for (const st of stops) if (typeof st.sub === "string") st.sub = [st.sub];
     return byTime(stops);
   }
@@ -803,7 +835,7 @@
   // Core had to ask for missing transactions; "at least" then, because the
   // round trip is only the floor.
   function stretch(a, z) {
-    const ms = Math.round(z.t - a.t).toLocaleString("en-US") + "\u00a0ms";
+    const ms = window.peerLab.fmtMs(z.t - a.t);
     if (a.kind === "peer" && z.kind === "core") {
       const kind = a.hb === 1 ? "⚡" : a.hb === 0 ? "announced" : "";
       const what = kind && a.asked ? kind + " + asked" : kind || (a.asked ? "asked" : "ping");
@@ -986,7 +1018,9 @@
       el("rt-dot " + s.kind + (s.group ? " " + s.group : ""), xs[i]);
       const name = fit(txt("b", s.name), s.name, s.title);
       const lab = el("rt-lab " + s.kind + (s.plain ? " plain" : ""), xs[i],
-        [name, ...s.sub.map((line) => txt("small", line)), ...(s.kind === "win" ? [txt("small", firstJobWords(s, stops))] : [])]);
+        // A line cut short (a long operator name) shows in full on hover,
+        // with what the label says anyway (29.11.2026).
+        [name, ...s.sub.map((line) => fit(txt("small", line), line, s.title)), ...(s.kind === "win" ? [txt("small", firstJobWords(s, stops))] : [])]);
       if (s.title) lab.title = s.title;
     });
 
@@ -1047,11 +1081,18 @@
           label.className = "own";
           label.title = "Your own pool";
         }
+        if (e.with_txs === false) {
+          const c = document.createElement("span");
+          c.className = "miss";
+          c.textContent = "empty job first";
+          c.title = "Its first job had no transactions yet. The time is the empty job's.";
+          label.append(" ", c);
+        }
         const delta = document.createElement("td");
         delta.className = "num" + (e.miss ? " miss" : "");
         delta.textContent = e.miss
           ? "no job"
-          : e.latency_ms === 0 ? "first" : "+" + Math.round(e.latency_ms) + " ms";
+          : e.latency_ms === 0 ? "first" : "+" + window.peerLab.fmtMs(e.latency_ms);
         tr.append(rank, label, delta);
         t.appendChild(tr);
       }
@@ -1345,8 +1386,11 @@
   // held the kind "Other", and picking it showed "Other" a second time. An
   // indexer (electrs, Fulcrum) is there for wallets, and alone it was a chip
   // for one peer, mostly the node's own.
+  // Pool nodes are a group of their own beside the nodes (09.12.2026): among
+  // 300 nodes the few of them were lost.
   const groupOf = (kind) =>
-    kind.startsWith("Node") || kind === POOL_KIND ? "Nodes"
+    kind.startsWith("Node") ? "Nodes"
+    : kind === POOL_KIND ? "Pool nodes"
     : kind === "Wallet" || kind === "Lightning wallet" || kind === "Other light client" || kind === "Indexer" ? "Wallets"
     : kind === "Crawler" || kind === "Research scanner" ? "Watchers"
     : kind;
@@ -1757,6 +1801,7 @@
       g.dataset.key = b.key;
       g.setAttribute("tabindex", "0");
       g.setAttribute("role", "button");
+      g.setAttribute("aria-pressed", String(Boolean(selected)));
       g.setAttribute("aria-label", `${b.title}${b.sub ? ", " + b.sub : ""}: ${GROUPS.filter((k) => !mapHidden.has(k) || b[k]).map((k) => b[k] + " " + LABEL[k].toLowerCase()).join(", ")}`);
 
       // A light, not a pie: the colour is the place's leading group - manual
@@ -1822,7 +1867,13 @@
       g.addEventListener("blur", hideTip);
       g.addEventListener("click", (e) => { e.stopPropagation(); togglePlace(nearestPlace(e, b)); });
       g.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); togglePlace(b); }
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          togglePlace(b);
+          // The markers were drawn anew: the keyboard stays on this place.
+          const again = [...$("markers").children].find((m) => m.dataset.key === b.key);
+          if (again) again.focus();
+        }
       });
       layer.appendChild(g);
     }
@@ -2357,7 +2408,7 @@
   const isPruned = (p) => p.kind.startsWith("Node") && !!p.services && p.services.includes("NETWORK_LIMITED") && !p.services.includes("NETWORK");
   const NO_HEADERS_WHY = "This peer has never sent Core a block header, so Core cannot tell which chain it follows";
   function mbText(mb) {
-    return mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : mb + " MB";
+    return window.peerLab.fmtBytes(mb * 1e6);
   }
   function syncSpan(p) {
     const s = document.createElement("span");
@@ -2376,7 +2427,7 @@
   // The mix under a heading counts what is in the table - and each count is
   // the way to those peers. Clicking "5 Pool node" shows exactly those five,
   // here and on the map; clicking it again puts everyone back.
-  const KIND_ORDER = ["Nodes", "Wallets", "Watchers", "Disguised", "No name", "Other"];
+  const KIND_ORDER = ["Nodes", "Pool nodes", "Wallets", "Watchers", "Disguised", "No name", "Other"];
   function renderKindMix(el, peers) {
     const n = new Map();
     // Altcoins are in the "other chain" chip beside these, not a group of their own.
@@ -2546,7 +2597,7 @@
   // An inbound peer is counted over every port its IP came in from (byIp,
   // the dashboard's peer()): it comes back from a new one almost every time.
   const firstTitle = (r) => `First for ${r.first} of the ${r.eligible} blocks ` +
-    (r.byIp ? "this IP was connected for, over all its incoming connections." : "it was connected for.");
+    (r.byIp ? "this IP was connected for, over all its incoming connections with the same software." : "it was connected for.");
   // How often a peer was first, on a phone card under its pill (22.11.2026):
   // "82× first", which needs no key - a bar against the best peer did.
   // Nothing for a peer never first.
@@ -2628,6 +2679,8 @@
           const sub = span("pc-sub2");
           if (p.region && p.cc) sub.append(regionName(p.cc) + " ");
           sub.append(span(HIDDEN[p.network] ? "addr-txt via" : "addr-txt", shownAddr));
+          // Cut on a narrow card: in full on hover, as everywhere (29.11.2026).
+          fit(sub, sub.textContent);
           const what = span("pc-what");
           const testing = onTrial(p);
           const label = testing ? "Testing" : p.linking_lion ? "LinkingLion" : p.kind;
@@ -2649,6 +2702,7 @@
           // Under the pill the provider; with a filter on, as on a phone card and in the
           // table, what the pill does not say (cardLine): in "syncing" how much it took.
           const net = span("pc-net", p.operator || (p.tor_exit ? "Tor exit" : ""));
+          if (!state.group && net.textContent) fit(net, net.textContent);
           if (state.group) {
             const text = cardLine(p) || "\u00a0";
             net.textContent = text;
@@ -2660,8 +2714,8 @@
           // often the peer was first, then ping and time connected. Shown by
           // the card's width; all of it is in the opened row at any width.
           const r = rankOf(p);
-          const n = span("pc-x pc-first", r && r.eligible ? r.first + " of " + r.eligible : "\u2013");
-          const s = span("pc-x pc-sub", "first/blocks");
+          const n = span("pc-x pc-first", r && r.eligible ? r.first.toLocaleString("en-US") + " of " + r.eligible.toLocaleString("en-US") : "\u2013");
+          const s = span("pc-x pc-sub", "First/Blocks");
           if (r && r.eligible) n.title = s.title = firstTitle(r);
           pc.append(n, s);
           pc.append(span("pc-y pc-ping", p.min_ping_ms == null ? "\u2013" : fmtPing(p.min_ping_ms)),
@@ -2823,10 +2877,10 @@
       if (!r || !r.eligible) { td.textContent = "\u2013"; td.classList.add("dim"); return; }
       // "46 of 100" (21.11.2026: "46/100" had to be known to be read).
       const b = document.createElement("b");
-      b.textContent = r.first;
+      b.textContent = r.first.toLocaleString("en-US");
       const of = document.createElement("span");
       of.className = "first-of";
-      of.textContent = " of " + r.eligible;
+      of.textContent = " of " + r.eligible.toLocaleString("en-US");
       td.append(b, of);
       td.title = firstTitle(r);
     },
@@ -2840,7 +2894,7 @@
   const andList = (xs) => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
   const NO_SERVICES_WHY = "This peer announced no services: your node will not download blocks from it";
   const NO_TX_WHY = "Wants no transactions from your node";
-  const bytesText = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + "\u00a0GB" : n >= 1e6 ? Math.round(n / 1e6) + "\u00a0MB" : n >= 1e3 ? Math.round(n / 1e3) + "\u00a0kB" : n + "\u00a0B";
+  const bytesText = (n) => window.peerLab.fmtBytes(n);
   // The detail panel's parts: an element, a block with a heading, and one
   // line of the connection.
   const pdEl = (tag, cls, text) => {
@@ -2919,7 +2973,7 @@
     // Not on a block-relay-only link: no transactions go over it at all, so
     // a fee floor for them says nothing (21.11.2026).
     if (p.min_fee != null && p.min_fee < 1000 && p.type !== "block-relay-only")
-      flags.push([(p.min_fee < 10 ? p.min_fee.toFixed(1).replace(/\.0$/, "") : Math.round(p.min_fee)) + " sat/vB", "Min fee: cheaper transactions are not sent to it", "", true]);
+      flags.push([(p.min_fee < 10 ? String(Number(p.min_fee.toFixed(3))) : Math.round(p.min_fee)) + " sat/vB", "Min fee: cheaper transactions are not sent to it", "", true]);
     if (p.app) flags.push(["Umbrel app", p.app, "", true]);
     for (const [word, why, cls] of flags) {
       const row = pdEl("p", "pd-flag-row");
