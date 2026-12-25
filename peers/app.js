@@ -65,7 +65,6 @@
     label: null,          // beside it, for nodes: the operator's own label, "(FutureBit-Apollo-Node)"
     allSubs: false,       // every chip one level down, not one line of them
     openRows: new Set(),  // rows the reader has opened by a tap or click: "group address"
-    sort: {},             // per group: { key, dir }
     view: { k: 1, x: 0, y: 0 },
     paused: false,
     lastHash: null,       // newest block hash seen, to pulse the map when it changes
@@ -88,6 +87,9 @@
   // open unless the reader closed it (28.10.2026).
   const FOLD_KEY = "peerlab.folded";
   const folded = new Set((() => { try { return JSON.parse(store.get(FOLD_KEY)) || []; } catch { return []; } })());
+  // What a folded card leaves out until it opens, by card: a peer group's
+  // table (renderTables).
+  const unbuilt = new WeakMap();
   // The dashboard's foldable, with this script's store and fitting.
   // window.peerLab, not dashboard(): this runs before that is declared.
   function foldable(card, title, id) {
@@ -96,7 +98,11 @@
       save: () => store.set(FOLD_KEY, JSON.stringify([...folded])),
       // Folded, a chip row measured no width and was left whole: fit it
       // now, and the tables with it, whose lines were measured folded too.
+      // A table left out while folded is drawn first, before anything is
+      // measured or painted.
       onOpened: () => {
+        const build = unbuilt.get(card);
+        if (build) { unbuilt.delete(card); build(); }
         for (const row of card.querySelectorAll(".one-line")) fitOneLine(row);
         fitTables();
       },
@@ -111,18 +117,10 @@
     store.set(FOLD_KEY, JSON.stringify([...folded]));
   }
   foldable($("mapCard"), $("mapHead"), "map");
-  // The legend: folded the first time, on every width (14.11.2026: open, it
-  // stood between the map and the tables on every visit); after that it stays
-  // as the reader left it. A new key, so a page that met the old rule (open on
-  // a wide screen) folds it once too.
-  if ($("keyCard")) {
-    if (store.get("peerlab.keyFolded") == null) {
-      store.set("peerlab.keyFolded", "1");
-      folded.add("key");
-      store.set(FOLD_KEY, JSON.stringify([...folded]));
-    }
-    foldable($("keyCard"), $("keyHead"), "key");
-  }
+  // The legend: folded the first time with the rest (above; 14.11.2026: open,
+  // it stood between the map and the tables on every visit); after that it
+  // stays as the reader left it.
+  if ($("keyCard")) foldable($("keyCard"), $("keyHead"), "key");
   // The block card does not fold itself (12.11.2026): its head is two short
   // lines, and everything else is in its one fold, "Details".
 
@@ -173,9 +171,15 @@
     let next = 10;
     inFlight = true;
     try {
-      const r = await fetch(BASE + "api/peers" + (wantBlock ? "?block=" + wantBlock : ""), { cache: "no-store" });
+      // A connection that died (a phone changing networks, a laptop waking)
+      // would otherwise hold inFlight and stop every refresh (review 16.12.2026).
+      const r = await fetch(BASE + "api/peers" + (wantBlock ? "?block=" + wantBlock : ""), { cache: "no-store", signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
       if (!r.ok) throw new Error("HTTP " + r.status);
       state.data = await r.json();
+      // The dashboard keeps a removed peer out until this list lets go of it
+      // too: told here, from the answer itself, before render() leaves out
+      // what was just removed (review 11.12.2026).
+      if (window.peerLab && window.peerLab.listed) window.peerLab.listed(new Set(state.data.peers.map((p) => p.addr)));
       state.receivedAt = Date.now();
       markArrivals(state.data.peers);
       next = state.data.next_in || state.data.interval || 10;
@@ -242,6 +246,9 @@
       tickTimer = 0;
     } else {
       startTicker();
+      // Coming back is input: away for half an hour, the page stood there
+      // paused with its old list (review 22.12.2026).
+      if (!state.paused) state.lastInput = Date.now();
       refresh();
     }
   });
@@ -333,6 +340,10 @@
     const r = dashboard() && rankOf(p);
     return Boolean(r && r.first > 0);
   };
+  // "Never first" is a forecast from the software; a peer that has delivered
+  // a block first is shown as what it did, not as what it could not (review
+  // R-1212-05 #13: a btcd-library client with no services did deliver one).
+  const neverFirst = (p) => Boolean(p.no_relay) && !hasDelivered(p);
 
   function deliveredSet() {
     const b = liveBlock();
@@ -405,14 +416,35 @@
       }
     } else if (entries.length) {
       row("First job", span("", entries[0].label));
-    } else if (poolRowSeen && Date.now() - firstSeenAt(b.hash) < POOL_ROW_WAIT_MS) {
+    } else if (poolRowSeen && Date.now() - firstSeenAt(b.hash) < POOL_ROW_WAIT_MS && !(dashboard() && dashboard().raceOn && dashboard().raceOn() === false)) {
+      // With the race off the row would wait in vain and then go, and the card
+      // shrank under the reader 90 s after each block (20.12.2026).
       // The race is written seconds after the block: its row waits here
       // rather than appear late and push the whole page down (16.11.2026).
-      row(own0Label || "Your pool", span("miss", "\u2026"));
+      // On a phone "\u2026 behind CKPool Solo France" takes two lines where "\u2026"
+      // takes one: the row keeps the last block's height while it waits
+      // (15.12.2026, 21 px on a 390 px phone), if the width is still the same.
+      const r = row(own0Label || "Your pool", span("miss", "\u2026")).parentElement;
+      if (poolRowSize && poolRowSize.w === window.innerWidth) r.style.minHeight = poolRowSize.h + "px";
+    }
+    // Measured once the layout is done, never here: reading a size in the
+    // middle of this rebuild made Safari lay out the half-built card, and at
+    // the foot of the page that cut the scroll position by 169 px for good.
+    if (own || entries.length) {
+      box.lastElementChild.dataset.poolRow = "1";
+      if (!poolRowWatch) {
+        poolRowWatch = new ResizeObserver(() => {
+          const r = box.querySelector(".b-row[data-pool-row]");
+          if (r && r.isConnected) poolRowSize = { w: window.innerWidth, h: r.getBoundingClientRect().height };
+        });
+        poolRowWatch.observe(box);
+      }
     }
     if (own) { poolRowSeen = true; own0Label = "Your pool"; }
     else if (entries.length) { poolRowSeen = true; own0Label = "First job"; }
   }
+  let poolRowSize = null;
+  let poolRowWatch = null;
   // Whether the blocks before had a pool row, and when each block was first
   // seen here, for the placeholder above. A minute and a half covers the race
   // (eight seconds) and a check with Core; after that no row is a fact.
@@ -447,7 +479,13 @@
     liveRace = d;
     liveAt = Date.now();
     const b = state.data && state.data.last_block;
-    if (b && !b.stratum && d.hashes.includes(String(b.hash || "").toLowerCase())) renderBlockCard();
+    // Outside render(), which holds the page: here the card's own redraw
+    // must not leave the reader somewhere else.
+    if (b && !b.stratum && d.hashes.includes(String(b.hash || "").toLowerCase())) {
+      const y = window.scrollY;
+      renderBlockCard();
+      if (window.scrollY !== y) window.scrollTo(0, y);
+    }
   });
   function withLiveRace(b) {
     if (!b || b.stratum || !liveRace || Date.now() - liveAt > LIVE_RACE_MS || !liveRace.hashes.includes(String(b.hash || "").toLowerCase())) return b;
@@ -583,7 +621,7 @@
       if (ping != null) tip.append(": each time one more round trip to the peer, a ping of about ", hl(window.peerLab.fmtMs(ping)), " here plus checking the missing transactions");
       tip.append(". ");
     }
-    tip.append("Bitcoin Core keeps only 100 rejected or replaced transactions for rebuilding blocks by default (blockreconstructionextratxn). A larger value, e.g. 10000, can save some of these requests if your node had the missing transactions earlier, and uses a little more memory: Bitcoin Node app \u2192 Settings \u2192 Advanced, add ");
+    tip.append("Bitcoin Core keeps only 100 rejected or replaced transactions for rebuilding blocks by default (blockreconstructionextratxn). A larger value, e.g. 10000, can save some of these requests. Not set yet? Bitcoin Node app \u2192 Settings \u2192 Advanced, add ");
     const code = document.createElement("code");
     code.textContent = "blockreconstructionextratxn=10000";
     tip.append(code, ". Saving restarts Bitcoin Core.");
@@ -713,7 +751,9 @@
     if (!s || s.core_ms == null || !(s.entries || []).length) return null;
     const winner = s.entries.find((e) => e.rank === 1 && e.latency_ms != null);
     if (!winner) return null;
-    const own = s.entries.find((e) => e.own && e.latency_ms != null) || null;
+    // A pool app on this Umbrel only: a pool on another machine builds its
+    // job from another node, so it is not on this node's route.
+    const own = s.entries.find((e) => e.own && e.local && e.latency_ms != null) || null;
 
     const stops = [];
     // The winner is the zero. When it is the owner's own pool the two are one
@@ -746,38 +786,35 @@
       // Credited, but with no ping to place it by: named rather than drawn.
       sub: [!(lead && ping != null) && credited.length ? "via " + hostOf(credited[0].addr) : "your node"],
     });
-    if (b.template_ms != null) {
-      stops.push({ kind: "tpl", t: s.core_ms + b.template_ms, name: "Template", sub: ["ready in Core"], tx: b.template_tx });
-    }
-    // Three blocks in four have their template read later, untimed (relay
-    // profiler): no Template stop then, but the job stretch keeps its size.
-    if (own) stops.push({ kind: "own", t: own.latency_ms, name: own.label, sub: ["your job"], ...(b.template_ms == null && b.template_tx != null ? { tplTx: b.template_tx } : {}) });
+    // No "Template ready" stop since 12.12.2026: Peer Lab reads the template
+    // only after the pool has its job, so it has no time of its own. The
+    // stretch from Core to the job keeps the template's size.
+    if (own) stops.push({ kind: "own", t: own.latency_ms, name: own.label, sub: ["your job"], ...(b.template_tx != null ? { tplTx: b.template_tx } : {}) });
     for (const st of stops) if (typeof st.sub === "string") st.sub = [st.sub];
-    return byTime(stops);
+    return byTime(ownAfterCore(stops));
   }
 
-  // Core's template time is kept in whole milliseconds, the pool's job to the
-  // fraction, and with small templates the job is ready the same moment:
-  // rounding alone can put the job before the template it was built from.
-  // Within that much the template waits for it, and the job stretch - the
-  // one that says how many transactions the template carried - stays.
-  // Further apart, the template is this app's own call to Core, which the
-  // pool never waited for: moved, it showed 4 ms for a measured 64
-  // (21.11.2026). Then it is left out, and the stretch from Core to the job
-  // is drawn as measured.
-  const TEMPLATE_ROUNDING_MS = 2;
+  // A pool that hears of the block inside Core (IPC) can have its job before
+  // Core's signal reaches Peer Lab. Its job cannot come before Core has the
+  // block, so it is drawn right after Core, with no time of its own for the
+  // stretch (17.12.2026: Bassin stood before Core, and the template's size
+  // went with the stretch it lost).
+  function ownAfterCore(stops) {
+    const core = stops.find((st) => st.kind === "core"), own = stops.find((st) => st.kind === "own");
+    if (core && own && own.t < core.t) { own.ahead = core.t - own.t; own.t = core.t; delete own.gap; }
+    return stops;
+  }
+  const IPC_WHY = "Your pool hears of the block inside Bitcoin Core (IPC), so its job is ready the moment Core has the block.";
+  // On the wide route a job that came with Core sits right beside it, with
+  // no stretch between the two: the dots nearly touch, Core's label ends at
+  // its dot and the job's starts at its own (17.12.2026).
+  const JOINED = 22;
+  const joinedOwn = (stops) => stops.find((st) => st.kind === "own" && st.ahead != null) || null;
+  function joinedLines(s) {
+    return ["your job · IPC", ...(s.tplTx != null ? [Math.round(s.tplTx).toLocaleString("en-US") + " tx"] : [])];
+  }
+
   function byTime(stops) {
-    const tpl = stops.find((s) => s.kind === "tpl");
-    const own = stops.find((s) => s.kind === "own");
-    if (tpl && own && own.t < tpl.t) {
-      if (tpl.t - own.t <= TEMPLATE_ROUNDING_MS) tpl.t = own.t;
-      else {
-        stops.splice(stops.indexOf(tpl), 1);
-        // The time goes, the size stays: how many transactions the template
-        // carried is a count, not a moment (24.11.2026).
-        own.tplTx = tpl.tx;
-      }
-    }
     return stops.sort((x, y) => x.t - y.t);
   }
 
@@ -791,10 +828,12 @@
     const n = (st) => `median of ${st.n} ${st.n === 1 ? "block" : "blocks"}`;
     const stops = [{ kind: "win", t: 0, name: "First pool", sub: ["first job"] }];
     if (m.peer) stops.push({ kind: "peer", t: m.peer.ms, name: "Your peer", sub: ["has the block"], title: n(m.peer), plain: true });
-    stops.push({ kind: "core", t: m.core.ms, name: "Core", sub: ["your node"], title: n(m.core) });
-    if (m.template) stops.push({ kind: "tpl", t: m.template.ms, name: "Template", sub: ["ready in Core"], title: n(m.template), tx: m.tx && m.tx.ms });
-    if (m.own) stops.push({ kind: "own", t: m.own.ms, name: m.own_label || "Your pool", sub: ["your job"], title: n(m.own) });
-    return byTime(stops);
+    // gap: the stretch into this stop as its own median over the blocks (review
+    // R-1212-05 #11), not the difference of two medians.
+    const gaps = m.gaps || {};
+    stops.push({ kind: "core", t: m.core.ms, name: "Core", sub: ["your node"], title: n(m.core), ...(gaps.core ? { gap: gaps.core.ms } : {}) });
+    if (m.own) stops.push({ kind: "own", t: m.own.ms, name: m.own_label || "Your pool", sub: ["your job"], title: n(m.own), ...(m.tx ? { tplTx: m.tx.ms } : {}), ...(gaps.own ? { gap: gaps.own.ms } : {}) });
+    return byTime(ownAfterCore(stops));
   }
 
   // To scale, but never so close that two labels touch: a stop that would
@@ -812,6 +851,7 @@
   }
   // How far apart two stops must be for the stretch label between them.
   let measureCtx = null;
+  let measureFamily = "";
   function segNeeds(box, stops) {
     measureCtx = measureCtx || document.createElement("canvas").getContext("2d");
     measureCtx.font = "12px " + getComputedStyle(box).fontFamily;
@@ -835,22 +875,23 @@
   // Core had to ask for missing transactions; "at least" then, because the
   // round trip is only the floor.
   function stretch(a, z) {
-    const ms = window.peerLab.fmtMs(z.t - a.t);
+    // The typical route's stretch into Core or the own job has its own median
+    // (gap), taken only when the stretch starts where it was measured from.
+    const measured = z.gap != null && ((z.kind === "core" && a.kind === "peer") || (z.kind === "own" && a.kind === "core"));
+    const ms = window.peerLab.fmtMs(measured ? z.gap : z.t - a.t);
     if (a.kind === "peer" && z.kind === "core") {
+      // The typical route mixes half pings and longer ones: only its time, not
+      // "ping", which the text below gives as another number (22.12.2026).
       const kind = a.hb === 1 ? "⚡" : a.hb === 0 ? "announced" : "";
-      const what = kind && a.asked ? kind + " + asked" : kind || (a.asked ? "asked" : "ping");
+      const what = kind && a.asked ? kind + " + asked" : kind || (a.asked ? "asked" : measured ? "" : "ping");
       return [what, (a.asked ? "at least\u00a0" : "~") + ms, HOP_WHY];
     }
-    if (a.kind === "win" && z.kind === "peer") return ["reaches your peer", ms, ""];
-    if (a.kind === "core" && z.kind === "tpl") return ["template", ms, "Core builds a new block template (getblocktemplate)"];
-    if (a.kind === "tpl" && z.kind === "own") {
-      // The template's size is most of the reason this stretch varies: the
-      // pool handles every transaction in it before it can send the job.
-      const tx = a.tx != null ? " · " + Math.round(a.tx).toLocaleString("en-US") + " tx" : "";
-      return ["job" + tx, ms, "Your pool notices the block and turns the template into a job" +
-        (tx ? " - the more transactions the template carries, the longer that takes" : "")];
-    }
-    // No template timing for this block: the two are one stretch.
+    // Your peer's stop is Core's moment less the round trips of the last hop;
+    // the time Core spent checking the block before it said so is in this
+    // stretch, not that one - it cannot be told apart (review 13.12.2026).
+    if (a.kind === "win" && z.kind === "peer") return ["reaches your peer", ms, "Includes the time Bitcoin Core takes to check the block."];
+    // The template's size is most of the reason this stretch varies: the
+    // pool handles every transaction in it before it can send the job.
     if (a.kind === "core" && z.kind === "own") {
       const tx = z.tplTx != null ? " · " + Math.round(z.tplTx).toLocaleString("en-US") + " tx" : "";
       return ["template + job" + tx, ms, "Core builds a new block template (getblocktemplate), your pool notices the block and turns it into a job" +
@@ -868,12 +909,15 @@
 
 
   function renderRoute(box, b, stops, { view, canSwitch }) {
+    // The width before the route is taken down: read on the emptied box, it
+    // laid out a page without the route, and at the foot of the page Safari
+    // cut the scroll position to that shorter page (169 px, 15.12.2026).
+    const W = box.clientWidth - 12;
     box.textContent = "";
     const median = view === "median";
     const n = (b.route_median && b.route_median.blocks) || 0;
     if (canSwitch) routeSwitch(box, view, n);
     const miner = median ? "Miner" : b.pool || (b.pool_tag ? `"${b.pool_tag}"` : "unknown miner");
-    const W = box.clientWidth - 12;
     // The last label is centred on its dot like the others, so the dot keeps
     // room for half of it - at the edge it looked squeezed.
     // The first stop's label is centred on its dot, the miner's starts at
@@ -881,11 +925,26 @@
     // close peer pushed its address into the miner's name (22.11.2026).
     const half = labelWidth(box, stops[0]) / 2;
     const minerW = Math.min(200, textWidth(box, "600 14px", miner));
-    const left = Math.max(ROUTE_STUB, 6 + minerW + LABEL_GAP + half), right = W - 60;
+    const left = Math.max(ROUTE_STUB, 6 + minerW + LABEL_GAP + half);
 
-    const need = segNeeds(box, stops);
-    if (need.slice(1).reduce((x, y) => x + y, 0) > right - left) routeDown(box, stops, miner, median);
-    else routeAcross(box, stops, miner, placeStops(stops, left, right, need), half);
+    // A joined job is placed with Core: the rest of the row is laid out
+    // without it, Core keeps room on its right for the job's label, and
+    // Core's own label, which ends at its dot, keeps clear of the stop before.
+    const joined = joinedOwn(stops);
+    const placed = joined ? stops.filter((st) => st !== joined) : stops;
+    const right = joined ? W - JOINED - joinedWidth(box, joined) - 24 : W - 60;
+    const need = segNeeds(box, placed);
+    if (joined && placed.length > 1) {
+      const k = placed.length - 1;
+      need[k] = Math.max(need[k], labelWidth(box, placed[k - 1]) / 2 + labelWidth(box, placed[k]) + LABEL_GAP);
+    }
+    if (need.slice(1).reduce((x, y) => x + y, 0) > right - left) { routeDown(box, stops, miner, median); return; }
+    const xs = placeStops(placed, left, right, need);
+    if (joined) xs.push(xs[xs.length - 1] + JOINED);
+    routeAcross(box, stops, miner, xs, half);
+  }
+  function joinedWidth(box, s) {
+    return Math.max(textWidth(box, "600 14px", s.name), ...joinedLines(s).map((line) => textWidth(box, "12px", line)));
   }
 
   // How wide a stop's label is on the wide route, as the CSS draws it: the
@@ -893,7 +952,10 @@
   const LABEL_GAP = 14;
   function textWidth(box, font, text) {
     measureCtx = measureCtx || document.createElement("canvas").getContext("2d");
-    measureCtx.font = font + " " + getComputedStyle(box).fontFamily;
+    // The family once: asked for on every redraw it laid out the card while
+    // the route was down (see renderRoute).
+    measureFamily = measureFamily || getComputedStyle(box).fontFamily;
+    measureCtx.font = font + " " + measureFamily;
     return measureCtx.measureText(text).width;
   }
   function labelWidth(box, s) {
@@ -909,10 +971,13 @@
   function routeSwitch(box, view, n) {
     const sw = document.createElement("div");
     sw.className = "rt-switch";
-    for (const [v, label] of [["block", "This block"], ["median", `Typical \u00b7 last ${n}`]]) {
+    for (const [v, label] of [["block", "This block"], ["median", "Typical \u00b7 last "]]) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = label;
+      // Room for three digits: from 99 to 100 blocks the button grew 8 px and
+      // the one beside it moved (wackel check, 14.12.2026).
+      if (v === "median") btn.appendChild(document.createElement("span")).textContent = n;
       btn.className = v === view ? "on" : "";
       btn.setAttribute("aria-pressed", String(v === view));
       btn.addEventListener("click", () => setRouteView(v));
@@ -956,7 +1021,14 @@
       li("stop win", [[win.name, "name"], ["first job"]]);
       li("gap lead", [[firstJobWords(win, stops)]]);
     } else li("gap lead", []);
+    // A job that came with Core follows it with no stretch between, and its
+    // line says how, as on the wide route.
+    const joined = joinedOwn(line);
     line.forEach((s, i) => {
+      if (s === joined) {
+        li("stop own", [[s.name, "name"], [joinedLines(s).join(" · ")]], [IPC_WHY, s.title].filter(Boolean).join("\n"));
+        return;
+      }
       if (i > 0) {
         const prev = line[i - 1];
         // The first job's stretch to the peer says only its time here:
@@ -1014,14 +1086,17 @@
     const minerLab = el("rt-lab pool first", 0, [fit(txt("b", miner), miner), txt("small", "mined it")]);
     minerLab.style.maxWidth = (xs[0] - half - LABEL_GAP - 6) + "px";
 
+    const joined = joinedOwn(stops);
     stops.forEach((s, i) => {
       el("rt-dot " + s.kind + (s.group ? " " + s.group : ""), xs[i]);
-      const name = fit(txt("b", s.name), s.name, s.title);
-      const lab = el("rt-lab " + s.kind + (s.plain ? " plain" : ""), xs[i],
+      const title = s === joined ? [IPC_WHY, s.title].filter(Boolean).join("\n") : s.title;
+      const name = fit(txt("b", s.name), s.name, title);
+      const side = joined ? (s === joined ? " start" : s.kind === "core" ? " end" : "") : "";
+      const lab = el("rt-lab " + s.kind + (s.plain ? " plain" : "") + side, xs[i],
         // A line cut short (a long operator name) shows in full on hover,
         // with what the label says anyway (29.11.2026).
-        [name, ...s.sub.map((line) => fit(txt("small", line), line, s.title)), ...(s.kind === "win" ? [txt("small", firstJobWords(s, stops))] : [])]);
-      if (s.title) lab.title = s.title;
+        [name, ...(s === joined ? joinedLines(s) : s.sub).map((line) => fit(txt("small", line), line, title)), ...(s.kind === "win" ? [txt("small", firstJobWords(s, stops))] : [])]);
+      if (title) lab.title = title;
     });
 
     // Stretches run between the stations the block actually passes -
@@ -1041,7 +1116,23 @@
     const journey = stops.filter((st) => st.kind !== "win");
     const win = stops.find((st) => st.kind === "win");
     if (win && journey.length && win.t <= journey[0].t) seg(win, journey[0]);
-    for (let i = 1; i < journey.length; i++) seg(journey[i - 1], journey[i]);
+    for (let i = 1; i < journey.length; i++) if (journey[i] !== joined) seg(journey[i - 1], journey[i]);
+  }
+
+  // A new block's race fills in over a second or two, pool by pool: drawn at
+  // first with the eight that had answered, the list shrank from thirteen
+  // and grew back row by row, and everything below the card went up and
+  // down with it (wackel check, 13.12.2026: 139 px). For a new block the
+  // rows of the last one are held, empty, while the others come in - a
+  // minute at most, for a pool taken out of the race since.
+  const RACE_HOLD_MS = 60_000;
+  const raceRows = { height: null, n: 0, hold: 0, since: 0 };
+  function heldRows(b, n) {
+    if (b.height !== raceRows.height) {
+      Object.assign(raceRows, { height: b.height, hold: raceRows.height == null ? 0 : raceRows.n, n: 0, since: Date.now() });
+    }
+    raceRows.n = Math.max(raceRows.n, n);
+    return Date.now() - raceRows.since < RACE_HOLD_MS ? Math.max(0, raceRows.hold - n) : 0;
   }
 
   function renderBlockBody(b) {
@@ -1057,10 +1148,20 @@
     const h2 = document.createElement("summary");
     race.className = "pool-fold";
     h2.textContent = `Pools \u00b7 relative to the fastest${n ? " \u00b7 " + n : ""}`;
-    race.open = state.poolsOpen != null ? state.poolsOpen : n <= 4;
-    race.addEventListener("toggle", () => { state.poolsOpen = race.open; });
+    // Counted with the rows held for the last block: a new block drawn
+    // before its race came in had none, opened the fold by itself and kept
+    // it open (review, 14.12.2026).
+    const held = heldRows(b, n);
+    const byDefault = n + held <= 4;
+    race.open = state.poolsOpen != null ? state.poolsOpen : byDefault;
+    // A toggle event fires for the code's own setting too, after this: only
+    // the reader's choice is kept. Taken as the default, a first block with
+    // four pools or fewer kept the fold open for good (review 16.12.2026).
+    race.addEventListener("toggle", () => {
+      if (state.poolsOpen != null || race.open !== byDefault) state.poolsOpen = race.open;
+    });
     race.appendChild(h2);
-    if (!b.stratum || !(b.stratum.entries || []).length) {
+    if (!n && !held) {
       const p = document.createElement("p");
       p.className = "note";
       p.textContent = "No race recorded for this block.";
@@ -1070,7 +1171,7 @@
       // Places counted in the list as it stands: the stored rank keeps the
       // number of a pool deleted since, and the list skipped it (21.11.2026).
       let place = 0;
-      for (const e of b.stratum.entries) {
+      for (const e of (b.stratum && b.stratum.entries) || []) {
         const tr = document.createElement("tr");
         const rank = document.createElement("td");
         rank.className = "num miss";
@@ -1094,6 +1195,13 @@
           ? "no job"
           : e.latency_ms === 0 ? "first" : "+" + window.peerLab.fmtMs(e.latency_ms);
         tr.append(rank, label, delta);
+        t.appendChild(tr);
+      }
+      for (let i = 0; i < held; i++) {
+        const tr = document.createElement("tr");
+        tr.className = "race-held";
+        tr.setAttribute("aria-hidden", "true");
+        for (let c = 0; c < 3; c++) tr.appendChild(document.createElement("td")).textContent = " ";
         t.appendChild(tr);
       }
       race.appendChild(t);
@@ -1243,11 +1351,16 @@
   let jumpedUntil = 0;
   function fillJumpBar() {
     jumpBar.textContent = "";
-    const go = (label, target) => {
+    // Looked up when it is tapped: the tables are drawn anew every few seconds,
+    // and a bar still standing then held cards no longer on the page - the
+    // tap moved 8 px instead of jumping (22.12.2026).
+    const go = (label, id) => {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = label;
       b.addEventListener("click", () => {
+        const target = id && document.getElementById(id);
+        if (id && !target) return;
         const y = target ? target.getBoundingClientRect().top + window.scrollY - 8 : 0;
         jumpedUntil = Date.now() + 1200;
         window.scrollTo({ top: Math.max(0, y), behavior: glide() });
@@ -1257,14 +1370,13 @@
     };
     go("\u2191 Top", null);
     for (const g of GROUPS) {
-      const c = document.getElementById("group-" + g);
+      const id = "group-" + g;
       // Short, so the bar fits a phone without sliding sideways.
-      if (c) go({ inbound: "In", outbound: "Out", manual: "Manual" }[g], c);
+      if (document.getElementById(id)) go({ inbound: "In", outbound: "Out", manual: "Manual" }[g], id);
     }
     // The cards under the list, where the page has them.
     for (const [label, id] of [["Slot Fill", "slot-fill"], ["Stratum", "stratum-race"], ["Traffic", "traffic-card"]]) {
-      const c = document.getElementById(id);
-      if (c) go(label, c);
+      if (document.getElementById(id)) go(label, id);
     }
   }
   // On a phone the bar comes down from the top, where the open inbound list
@@ -1278,9 +1390,25 @@
     const top = r && r.height && r.top <= 1 ? Math.round(r.bottom) + 8 : 8;
     jumpBar.style.setProperty("--jump-top", top + "px");
   }
+  // Only the reader's own scrolling brings the bar: a page that holds the
+  // reader's place while a card above grows (the browser's scroll anchoring,
+  // or ours in Safari 26) scrolls too, and the bar came up by itself with
+  // every new block (wackel check, 13.12.2026). A wheel, a finger, a key or
+  // a press on the scrollbar starts it; the glide after a flick goes on
+  // without input and counts while the scroll events keep coming.
+  let readerUntil = 0, pressed = false;
+  const reader = () => { readerUntil = Date.now() + 600; };
+  for (const ev of ["wheel", "touchstart", "touchmove", "keydown"]) window.addEventListener(ev, reader, { passive: true, capture: true });
+  window.addEventListener("pointerdown", () => { pressed = true; reader(); }, { passive: true, capture: true });
+  window.addEventListener("pointerup", () => { pressed = false; reader(); }, { passive: true, capture: true });
+  // Let go outside the window, or after dragging the scrollbar, a browser may
+  // send no pointerup (review): any of these ends the press too.
+  for (const ev of ["pointercancel", "mouseup", "blur"]) window.addEventListener(ev, () => { pressed = false; }, { passive: true, capture: true });
   window.addEventListener("scroll", () => {
     const y = window.scrollY;
     if (Date.now() < jumpedUntil) { lastY = y; return; }
+    if (!pressed && Date.now() > readerUntil) { lastY = y; return; }
+    reader();
     const phone = window.matchMedia("(max-width: 600px)").matches;
     const up = y < lastY - 4, down = y > lastY + 4;
     // With a mouse the bar sits quietly in a corner whenever the reader is
@@ -1575,6 +1703,7 @@
       counts[p.group]++;
     }
     dashboard().liveCounts(counts);
+    if (dashboard().network) dashboard().network(d.peers);
     $("demo").hidden = !d.demo;
     showError([d.error ? "Bitcoin Core: " + d.error + (d.fetched_at ? " - showing the last good peer list." : "") : "", state.worldError || ""].filter(Boolean).join(" "));
     $("version").textContent = "v" + (d.version || "dev");
@@ -1591,8 +1720,15 @@
     mapFollowsPeers(!d.peers.length || d.peers.some((p) => p.cc));
     renderTables();
     if (window.scrollY !== y) window.scrollTo(0, y);
-    if (!dashboard().folding()) holdAnchor(anchor);
-    placeLeaving(y);
+    if (!dashboard().folding()) {
+      holdAnchor(anchor);
+      // Once more before the frame is painted: what comes after (the rows
+      // that are leaving, the dashboard's own redraw) can lengthen the page
+      // again, and at its foot the hold above was cut to the shorter page
+      // (67 px on an iPhone, 15.12.2026).
+      requestAnimationFrame(() => { if (!dashboard().folding()) holdAnchor(anchor); });
+    }
+    placeLeaving();
     restoreReloadY();
     const hash = d.last_block && d.last_block.hash;
     if (hash && state.lastHash && hash !== state.lastHash) pulseBlock();
@@ -1638,8 +1774,13 @@
 
   // ---------- map ----------
   async function loadWorld() {
-    const r = await fetch(BASE + "world.json");
-    state.world = await r.json();
+    const r = await fetch(BASE + "world.json", { signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const world = await r.json();
+    // An error answer in JSON is no map: kept as one, it was never asked for
+    // again, and every redraw of the peer list failed on it (review 22.12.2026).
+    if (!world || !world.paths || !world.points) throw new Error("not a map");
+    state.world = world;
     $("map").setAttribute("viewBox", `0 0 ${state.world.w} ${state.world.h}`);
     const frag = document.createDocumentFragment();
     const addPath = (d, cc) => {
@@ -2034,6 +2175,9 @@
   // purpose: after clicking "5 Pool node" the next question is where those
   // five are, and the map answers it without a second click.
   function applyFilters() {
+    // Esc or a swipe back right after a reload: the filters are back from
+    // sessionStorage, the first peer list is not here yet (review 16.12.2026).
+    if (!state.data) return;
     layers();
     renderPlaceFilter();
     renderUnplaced();
@@ -2583,7 +2727,7 @@
   // so nothing needs a pointer to be read.
   const placeTitle = (p) => p.network === "not_publicly_routable" ? (p.app || "This Umbrel")
     : p.region || (p.cc ? regionName(p.cc) : netLabel(p.network));
-  const neverNote = (p) => !p.no_relay ? ""
+  const neverNote = (p) => !neverFirst(p) ? ""
     : p.fork ? "Probably on a chain of its own, not yours - then it cannot deliver one of your blocks first."
     : p.no_services ? "Offers no services, so your node never asks it for blocks - it will not deliver one first."
     : "Software that does not pass blocks on - this peer can never deliver one first.";
@@ -2684,8 +2828,8 @@
           const what = span("pc-what");
           const testing = onTrial(p);
           const label = testing ? "Testing" : p.linking_lion ? "LinkingLion" : p.kind;
-          const pill = span("kind " + (testing || p.offline ? "never" : p.linking_lion ? "lion" : p.kind === "Disguised" ? "disg" : p.no_relay ? "never" : "first"),
-            (p.no_relay && !testing ? "\u2298 " : "") + label);
+          const pill = span("kind " + (testing || p.offline ? "never" : p.linking_lion ? "lion" : p.kind === "Disguised" ? "disg" : neverFirst(p) ? "never" : "first"),
+            (neverFirst(p) && !testing ? "\u2298 " : "") + label);
           if (testing) pill.title = TRIAL_TITLE;
           // The marks in a slot of their own, as in the table: every pill starts in one place, mark or none.
           const marks = span("hb-marks");
@@ -2778,7 +2922,7 @@
         // LinkingLion has its own pill whatever software it claims; the
         // software stays in the line under it.
         const testing = onTrial(p);
-        pill.className = "kind " + (testing || p.offline ? "never" : p.linking_lion ? "lion" : p.kind === "Disguised" ? "disg" : p.no_relay ? "never" : "first");
+        pill.className = "kind " + (testing || p.offline ? "never" : p.linking_lion ? "lion" : p.kind === "Disguised" ? "disg" : neverFirst(p) ? "never" : "first");
         // The pill says the kind and nothing else, for every peer: what Core
         // saw (no services, no tx, no headers) is in the panel. Software that
         // passes no blocks on gets the ⊘ and a muted row; "never first" is
@@ -2786,7 +2930,7 @@
         // services" it said the same twice).
         // One layout in every row, and the pill is never cut.
         const label = testing ? "Testing" : p.linking_lion ? "LinkingLion" : p.kind;
-        if (p.no_relay && !testing) {
+        if (neverFirst(p) && !testing) {
           const ico = document.createElement("span");
           ico.className = "ico";
           ico.textContent = "⊘";
@@ -2859,7 +3003,7 @@
         td.textContent = fmtPing(p.min_ping_ms);
       },
     },
-    { key: "conntime", label: "Connected", cls: "num", shownReversed: true, val: (p) => p.conntime, show: (p) => (p.offline ? "offline" + (p.offline_ms ? " " + ago(p.offline_ms / 1000) : "") : ago(Date.now() / 1000 - p.conntime)) },
+    { key: "conntime", label: "Connected", cls: "num", val: (p) => p.conntime, show: (p) => (p.offline ? "offline" + (p.offline_ms ? " " + ago(p.offline_ms / 1000) : "") : ago(Date.now() / 1000 - p.conntime)) },
   ];
   // How often a peer was first: "43/1693", blocks delivered first out of the
   // blocks it was connected for, counted for as long as it has been known. The
@@ -2870,7 +3014,6 @@
   const FIRST_COL = {
     key: "first", label: "First/Blocks", cls: "num", title: FIRST_TITLE,
     // Sorted by the negated count: the smallest value is the most blocks first.
-    shownReversed: true,
     val: (p) => { const r = rankOf(p); return r && r.eligible ? -(r.first * 1e7) + r.eligible : Infinity; },
     cell: (td, p) => {
       const r = rankOf(p);
@@ -2918,6 +3061,21 @@
     return s;
   };
 
+  // Who brings new transactions (21.12.2026): only when this peer did in this
+  // connection, never a ranking - Core asks its outbound peers first, so
+  // outbound would always look better. The share of checks (every 15 s) in
+  // which Core's last_transaction moved comes from the dashboard's record,
+  // written every five minutes; the last one live from Core. Nothing before
+  // five minutes of checks: too few to say "how often".
+  const TX_MIN_CHECKS = 20;
+  function txLine(p) {
+    const r = p.last_tx && dashboard() && dashboard().peer ? dashboard().peer(p.addr) : null;
+    if (!r || !(r.txPolls >= TX_MIN_CHECKS) || !(r.txNewPolls > 0)) return null;
+    const pct = (100 * r.txNewPolls) / r.txPolls;
+    const share = pct < 1 ? "under 1%" : Math.round(pct) + "%";
+    return `Brought new transactions in ${share} of the checks in this session, the last ${ago(Math.max(0, Date.now() / 1000 - p.last_tx))} ago.`;
+  }
+
   // A peer's open detail: what it is, its connection, what it announced, and
   // the buttons for it.
   function peerDetail(p) {
@@ -2954,25 +3112,32 @@
       }
     }
     if (p.seen) what.appendChild(pdEl("p", "pd-about", "In this session: " + p.seen));
+    const tx = txLine(p);
+    if (tx) what.appendChild(pdEl("p", "pd-about", tx));
     if (p.pool_proof) what.appendChild(pdEl("p", "pd-about", p.pool_proof));
     const flags = [];
     // Each fact once: "never first" already says the peer offers no services or
     // is on a chain of its own, so those flags are folded into it, and "no tx"
     // stays out when the server says the line above already tells it.
     if (p.sync_mb) flags.push(["syncing", `Still syncing: it has taken ${mbText(p.sync_mb)} of blocks from this node`, "sync"]);
-    if (p.fork) flags.push([p.fork, p.fork_why + (p.no_relay ? " - then it cannot deliver one of your blocks first." : "")]);
-    else if (p.no_relay) flags.push(["never first", neverNote(p)]);
-    if (p.no_services && !p.no_relay) flags.push(["no services", NO_SERVICES_WHY]);
+    if (p.fork) flags.push([p.fork, p.fork_why + (neverFirst(p) ? " - then it cannot deliver one of your blocks first." : "")]);
+    else if (neverFirst(p)) flags.push(["never first", neverNote(p)]);
+    if (p.no_services && !neverFirst(p)) flags.push(["no services", NO_SERVICES_WHY]);
     // A reason of its own (blocks-only connection, blocksonly=1) still stands.
     const plainNoTx = !p.no_tx_why || p.no_tx_why === NO_TX_WHY;
     if (p.no_tx_relay && !(p.no_tx_said && plainNoTx)) flags.push(["no tx", p.no_tx_why || NO_TX_WHY]);
-    if (p.chain_unknown && !p.sync_mb) flags.push(["no headers", NO_HEADERS_WHY]);
+    // Which chain a peer follows matters only for one that could deliver a
+    // block: under "never first" (a wallet, a crawler) it was the same fact
+    // twice, and read like a second problem (21.12.2026).
+    if (p.chain_unknown && !p.sync_mb && !neverFirst(p)) flags.push(["no headers", NO_HEADERS_WHY]);
     if (isPruned(p)) flags.push(["pruned", PRUNED_WHY, "", true]);
     // The fee rate below which it wants no transactions announced. A peer that
     // takes none at all sends the highest there is: "no tx" says that already.
     // Not on a block-relay-only link: no transactions go over it at all, so
     // a fee floor for them says nothing (21.11.2026).
-    if (p.min_fee != null && p.min_fee < 1000 && p.type !== "block-relay-only")
+    // Nor on a peer that wants no transactions at all: "0 sat/vB" under "no tx"
+    // read as a contradiction (21.12.2026, 7 peers).
+    if (p.min_fee != null && p.min_fee < 1000 && p.type !== "block-relay-only" && !p.no_tx_relay)
       flags.push([(p.min_fee < 10 ? String(Number(p.min_fee.toFixed(3))) : Math.round(p.min_fee)) + " sat/vB", "Min fee: cheaper transactions are not sent to it", "", true]);
     if (p.app) flags.push(["Umbrel app", p.app, "", true]);
     for (const [word, why, cls] of flags) {
@@ -3011,9 +3176,9 @@
     if (p.offline) facts.appendChild(pdFact("Offline", p.offline_ms ? "for " + ago(p.offline_ms / 1000) : "now"));
     const r = rankOf(p);
     if (r && r.eligible) {
-      facts.appendChild(pdFact(r.byIp ? "First / blocks (this IP)" : "First / blocks", r.first + " of " + r.eligible));
+      facts.appendChild(pdFact(r.byIp ? "First / blocks (this IP)" : "First / blocks", r.first.toLocaleString("en-US") + " of " + r.eligible.toLocaleString("en-US")));
     }
-    if (r && r.sessionsCount) facts.appendChild(pdFact("Sessions", String(r.sessionsCount)));
+    if (r && r.sessionsCount) facts.appendChild(pdFact("Sessions", r.sessionsCount.toLocaleString("en-US")));
     facts.appendChild(pdFact("Link", [LABEL[p.group], typeLabel(p.type).toLowerCase() === p.group ? "" : typeLabel(p.type),
       netLabel(p.network), p.transport].filter(Boolean).join(" \u00b7 ")));
 
@@ -3070,19 +3235,23 @@
     headers.appendChild(header);
     breakdown.appendChild(headers);
     const body = pdEl("div", "pd-traffic-group");
-    for (const [key, label] of [["transactions", "Transactions"], ["blocks", "Blocks / headers"], ["addresses", "Addresses"], ["other", "Other messages"]]) {
+    // Each direction comes as [transactions, blocks, addresses, other] (peers.go);
+    // a recording from before 1.6.0 has them by name, which reads the same.
+    const NAMES = ["transactions", "blocks", "addresses", "other"];
+    const at = (counters, key) => counters == null ? null : Array.isArray(counters) ? counters[key] : counters[NAMES[key]];
+    ["Transactions", "Blocks / headers", "Addresses", "Other messages"].forEach((label, key) => {
       const row = pdEl("div", "pd-traffic-row");
       row.setAttribute("role", "row");
       const name = pdEl("span", "", label);
       name.setAttribute("role", "rowheader");
       row.appendChild(name);
       for (const counters of [p.traffic_sent, p.traffic_recv]) {
-        const value = pdEl("span", "", counters && counters[key] != null ? bytesText(counters[key]) : "–");
+        const value = pdEl("span", "", at(counters, key) != null ? bytesText(at(counters, key)) : "–");
         value.setAttribute("role", "cell");
         row.appendChild(value);
       }
       body.appendChild(row);
-    }
+    });
     body.setAttribute("role", "rowgroup");
     breakdown.appendChild(body);
     return breakdown;
@@ -3171,6 +3340,7 @@
     // so does the button that redrew it (a sort, "Show all").
     const focused = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.anchor;
     const focusKey = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.focusKey;
+    const headFocus = document.activeElement && document.activeElement.matches(":focus-visible") ? headKey(document.activeElement) : "";
     // A panel left open for a peer that is gone must not pop open when its address comes back.
     const live = new Set(state.data.peers.map((p) => p.group + " " + p.addr));
     // An offline manual peer is a row too, and stays open like any other.
@@ -3186,8 +3356,14 @@
       // A row removed or disconnected a moment ago stands where it was, as
       // it was last shown, saying so (see markLeaving in app.js).
       // Not under a filter: a slim row there would stand outside it.
-      const rows = state.place || state.group ? peers : peers.concat([...lastShown.values()].filter((r) => r.g === g && !peers.some((p) => p.addr === r.p.addr)
-        && dashboard().leaving && dashboard().leaving(r.p.addr)).map((r) => ({ ...r.p, leaving: dashboard().leaving(r.p.addr), leftAt: r.i })));
+      // A row with an action on its way holds its place too (11.12.2026): while
+      // Remove was under way the dashboard's numbers already left the peer
+      // out, the table sorted it five rows down with its panel open, and the
+      // slim row then stood there - the page was moved 300 px to follow it.
+      const held = (p) => dashboard().pending && dashboard().pending(p.addr) && lastShown.has(p.addr) && lastShown.get(p.addr).g === g
+        ? { ...p, held: true, leftAt: lastShown.get(p.addr).i } : p;
+      const rows = (state.place || state.group ? peers : peers.concat([...lastShown.values()].filter((r) => r.g === g && !peers.some((p) => p.addr === r.p.addr)
+        && dashboard().leaving && dashboard().leaving(r.p.addr)).map((r) => ({ ...r.p, leaving: dashboard().leaving(r.p.addr), leftAt: r.i })))).map(held);
       const card = document.createElement("section");
       card.className = "card group-card";
       card.id = "group-" + g;
@@ -3212,10 +3388,14 @@
       if (!rows.length) {
         const p = document.createElement("p");
         p.className = "empty";
-        // No inbound at all is what most nodes see; say what brings them.
-        p.textContent = state.place || state.group
+        // No inbound at all is what an Umbrel node has out of the box
+        // (umbrel-bitcoin: Incoming Peer Connections default to none); say
+        // what brings them. Tor and I2P need no port on the router.
+        // Before Core's first answer nothing is known about any group.
+        p.textContent = !state.data.fetched_at ? "Loading peers\u2026"
+          : state.place || state.group
           ? "None here."
-          : g === "inbound" ? "No inbound peers - normal for most nodes. For incoming clearnet connections, allow incoming clearnet in your Bitcoin Node app and open port 8333 on your router."
+          : g === "inbound" ? "No inbound peers. Turn on Incoming Peer Connections in your Bitcoin Node app (Peer Settings). Tor and I2P work without opening a port."
           : "No " + LABEL[g].toLowerCase() + " peers.";
         card.appendChild(p);
         root.appendChild(card);
@@ -3226,9 +3406,17 @@
       // far down the page, so it shows its top ten - in the order of the
       // current sort - with a toggle for the rest. The others never get long.
       const limited = g === "inbound" && peers.length > INBOUND_LIMIT;
-      card.appendChild(peerTable(g, rows, limited && !state.showAllInbound));
+      orderRows(g, rows);
       rows.forEach((p, i) => shown.set(p.addr, { g, p, i }));
-      if (limited) showAllButton(card, head.summary, g, peers);
+      const build = () => {
+        card.appendChild(peerTable(g, rows, limited && !state.showAllInbound));
+        if (limited) showAllButton(card, head.summary, g, peers);
+      };
+      // A folded group shows its head only: its table, a few hundred rows
+      // for Inbound, is drawn as the group opens (unbuilt, see foldable),
+      // from these same rows, and not on every refresh while nobody sees it.
+      if (card.classList.contains("folded")) unbuilt.set(card, build);
+      else build();
       root.appendChild(card);
     }
     lastShown = shown;
@@ -3244,7 +3432,7 @@
     for (const row of root.querySelectorAll(".one-line")) fitOneLine(row);
     fitTables();
     stickOn();
-    restoreFocus(root, focused, focusKey);
+    restoreFocus(root, focused, focusKey, headFocus);
   }
 
   // "Brought by" in a block's details leads here: the peer's row, open, in
@@ -3328,9 +3516,10 @@
     mix.className = "kinds chips";
     // How many are catching up from this node right now, and what they took.
     const syncing = kindPool.filter((p) => p.sync_mb);
+    let sc = null;
     // A chip that would pick every peer of the card picks nothing: left out.
     if (syncing.length && (state.group === SYNCING || (!state.group && syncing.length < kindPool.length))) {
-      const sc = document.createElement("button");
+      sc = document.createElement("button");
       sc.type = "button";
       sc.className = "chip kind-pick syncing" + (state.group === SYNCING ? " on" : "");
       const taken = `${syncing.length} syncing from this node, ${mbText(syncing.reduce((t, p) => t + p.sync_mb, 0))} of blocks taken so far`;
@@ -3344,7 +3533,6 @@
       ico.textContent = "\u21bb";
       sc.append(ico, si, " syncing");
       sc.addEventListener("click", () => steady(sc, () => setGroup(SYNCING)));
-      mix.appendChild(sc);
     }
     const forked = kindPool.filter(offChain);
     let fc = null;
@@ -3363,14 +3551,13 @@
     // Only one group here (Outbound and Manual are often all nodes): no chip
     // for it, and its kinds, or their names, show straight away instead.
     const only = kindPool.length ? renderKindMix(mix, kindPool) : null;
-    // Nodes of another chain are nodes too: beside "Nodes", else first.
-    if (fc) {
+    // "other chain" comes and goes as such a peer connects or leaves: at the
+    // end of the row, so the kinds before it stay put (11.12.2026). "syncing"
+    // does too, but is what one looks for: beside "Nodes" (24.12.2026).
+    if (fc) mix.appendChild(fc);
+    if (sc) {
       const nodes = mix.querySelector('[data-group="Nodes"]');
-      if (nodes) nodes.after(fc);
-      else {
-        const sync = mix.querySelector(".syncing");
-        if (sync) sync.after(fc); else mix.prepend(fc);
-      }
+      if (nodes) nodes.after(sc); else mix.prepend(sc);
     }
     summary.append(h, count);
     if (mix.childElementCount) summary.appendChild(mix);
@@ -3393,24 +3580,29 @@
     return { summary, picksShown };
   }
 
-  // The table of one group, sorted as its header says; `top` shows only the
-  // first INBOUND_LIMIT rows.
-  function peerTable(g, peers, top) {
-    const s = state.sort[g] || { key: "first", dir: 1 };
-    const col = COLS.find((c) => c.key === s.key) || COLS[COLS.length - 1];
+  // A group's rows by blocks delivered first, in place: one order for every
+  // table. A header to sort by was there for each column - Operator, Place,
+  // Client - and only added to a full page (21.12.2026).
+  function orderRows(g, peers) {
+    const col = COLS.find((c) => c.key === "first");
     peers.sort((a, b) => {
       const x = col.val(a), y = col.val(b);
-      return (x < y ? -1 : x > y ? 1 : 0) * s.dir;
+      return x < y ? -1 : x > y ? 1 : 0;
     });
     // A leaving row keeps its place, not where the sort would put it now:
-    // among equals it fell to the end of the group.
-    const back = peers.filter((p) => p.leaving).sort((a, b) => a.leftAt - b.leftAt);
+    // among equals it fell to the end of the group. So does a row with an
+    // action on its way (held).
+    const back = peers.filter((p) => p.leaving || p.held).sort((a, b) => a.leftAt - b.leftAt);
     if (back.length) {
-      const rest = peers.filter((p) => !p.leaving);
+      const rest = peers.filter((p) => !p.leaving && !p.held);
       for (const p of back) rest.splice(Math.min(p.leftAt, rest.length), 0, p);
       peers.splice(0, peers.length, ...rest);
     }
+  }
 
+  // The table of one group, its rows in order (orderRows); `top` shows only
+  // the first INBOUND_LIMIT rows.
+  function peerTable(g, peers, top) {
     const wrap = document.createElement("div");
     wrap.className = "scroll";
     const table = document.createElement("table");
@@ -3421,19 +3613,10 @@
       const th = document.createElement("th");
       th.scope = "col";
       th.className = "k-" + c.key + (c.cls ? " " + c.cls : "");
-      // As the column reads, not as its value sorts: First/Blocks sorts by the
-      // negated count and Connected by its start time, so either way round
-      // the order a reader sees is the other one (21.11.2026).
-      if (c.key === col.key) th.setAttribute("aria-sort", (s.dir > 0) !== Boolean(c.shownReversed) ? "ascending" : "descending");
-      const b = document.createElement("button");
-      b.textContent = c.label;
-      b.dataset.focusKey = "sort " + g + " " + c.key;
-      b.addEventListener("click", () => steady(b, () => {
-        state.sort[g] = { key: c.key, dir: c.key === col.key ? -s.dir : 1 };
-        renderTables();
-      }));
-      if (c.title) b.title = c.title;
-      th.appendChild(b);
+      // The most blocks first, as a reader sees the column.
+      if (c.key === "first") th.setAttribute("aria-sort", "descending");
+      th.textContent = c.label;
+      if (c.title) th.title = c.title;
       hr.appendChild(th);
     }
     thead.appendChild(hr);
@@ -3445,15 +3628,16 @@
     return wrap;
   }
 
-  // A row removed or disconnected here comes to stand where its button was
-  // tapped: its open panel closing would otherwise pull what was below up
-  // under the finger, a screen's height on a phone (16.11.2026).
-  // `y`: the scroll position before this drawing. A reader who scrolled
-  // since the tap keeps their own place.
-  function placeLeaving(y) {
+  // A row removed or disconnected here stays where it stood on screen, slim,
+  // and the card with it (11.12.2026: it came to stand where its button was
+  // tapped, and with each removal the card jumped up to 433 px - deleting
+  // several, the reader lost their place). The next row stands right below.
+  // A reader who scrolled by hand since the tap keeps their own place; the
+  // page's own scrolling (scroll anchoring as the panel closes) does not count.
+  function placeLeaving() {
     const pl = dashboard().leavingPlace && dashboard().leavingPlace(false);
     if (!pl) return;
-    if (Math.abs(y - pl.y) > 2) { dashboard().leavingPlace(true); return; }
+    if (dashboard().scrolledSince && dashboard().scrolledSince(pl.at)) { dashboard().leavingPlace(true); return; }
     const tr = [...document.querySelectorAll("#tables tr.leaving")].find((t) => t.dataset.anchor.endsWith(" " + pl.address));
     if (!tr) return;
     dashboard().leavingPlace(true);
@@ -3489,7 +3673,7 @@
     if (deliveredNow.has(p.addr)) tr.className = "delivered-now";
     // A peer that has brought this node a block, at least once (by IP when inbound, like its "× first"): its address in green, also on an orange row.
     if (hasDelivered(p) || deliveredNow.has(p.addr)) tr.classList.add("delivered-ever");
-    if (p.no_relay || p.offline) tr.classList.add("weak");
+    if (neverFirst(p) || p.offline) tr.classList.add("weak");
     for (const c of COLS) {
       const td = document.createElement("td");
       if (c.cls) td.className = c.cls;
@@ -3557,8 +3741,19 @@
     }
   }
 
-  function restoreFocus(root, focused, focusKey) {
-    if (focused) {
+  // A card's title and its chips are drawn anew each time: known again by
+  // their card and their words, without the count (keyboard focus only).
+  const headKey = (el) => {
+    const card = el && el.closest && el.closest(".group-card");
+    if (!card || !el.matches("h2, h2 *, .kind-pick")) return "";
+    const words = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(" ");
+    return `${card.id} ${el.tagName} ${words}`;
+  };
+  function restoreFocus(root, focused, focusKey, head) {
+    if (head) {
+      const back = [...root.querySelectorAll(".group-card h2, .group-card h2 *, .group-card .kind-pick")].find((el) => !el.hidden && headKey(el) === head);
+      if (back) back.focus({ preventScroll: true });
+    } else if (focused) {
       const back = root.querySelector(`tr[data-anchor="${CSS.escape(focused)}"]`);
       if (back) back.focus({ preventScroll: true });
     } else if (focusKey) {
@@ -3664,33 +3859,44 @@
     finishFit(wraps, cards, seconds);
     if (window.scrollY !== y) window.scrollTo(0, y);
   }
+  // Each step below writes to every row, then reads every row, then writes
+  // again, rather than row by row: a read after a write lays the page out
+  // anew, and row by row that was once or twice per row. The rows do not
+  // reach into each other (each its own card, or a fixed-layout table row),
+  // and each row is read in the same state as before, so the outcome is the
+  // same.
   function finishFit(wraps, cards, seconds) {
     // A second reason only where it fits whole, never cut short (09.11.2026):
     // on a card its own line, in the wide list the grey line it sits in.
-    for (const e of seconds) {
+    for (const e of seconds) e.textContent = e.dataset.full;
+    const cut = seconds.filter((e) => {
       const box = e.closest("small") || e;
-      e.textContent = e.dataset.full;
-      if (box.scrollWidth > box.clientWidth + 1) e.textContent = e.dataset.one;
-    }
+      return box.scrollWidth > box.clientWidth + 1;
+    });
+    for (const e of cut) e.textContent = e.dataset.one;
     // A phone puts the kind beside the place. Reserve its actual width,
     // including either or both relay marks, instead of a fixed pill-sized gap.
-    for (const w of wraps) for (const row of w.querySelectorAll("tr[data-anchor]")) {
-      const head = row.querySelector(".kind-head");
-      if (cards && head) row.style.setProperty("--kind-space", Math.ceil(head.getBoundingClientRect().width) + 12 + "px");
+    const rows = wraps.flatMap((w) => [...w.querySelectorAll("tr[data-anchor]")]);
+    const heads = rows.map((row) => row.querySelector(".kind-head"));
+    const space = heads.map((head) => (cards && head ? Math.ceil(head.getBoundingClientRect().width) + 12 + "px" : ""));
+    rows.forEach((row, i) => {
+      if (space[i]) row.style.setProperty("--kind-space", space[i]);
       else row.style.removeProperty("--kind-space");
-      // "82× first" under the pill: the address line beneath gives way only
-      // as far as it would run into it, 8px short of it.
-      // A width it may not pass, not padding: a line as wide as its text
-      // only grew by the padding and still ran into it.
       row.style.removeProperty("--addr-max");
-      const bar = cards && head && head.querySelector(".kind-first");
+    });
+    // "82× first" under the pill: the address line beneath gives way only
+    // as far as it would run into it, 8px short of it.
+    // A width it may not pass, not padding: a line as wide as its text
+    // only grew by the padding and still ran into it.
+    const limit = rows.map((row, i) => {
+      const bar = cards && heads[i] && heads[i].querySelector(".kind-first");
       const addr = bar && row.querySelector("td.k-peer .who-text > small");
-      if (addr) {
-        const box = addr.getBoundingClientRect();
-        const stop = bar.getBoundingClientRect().left - 8;
-        if (Math.min(box.left + addr.scrollWidth, box.right) > stop) row.style.setProperty("--addr-max", Math.floor(stop - box.left) + "px");
-      }
-    }
+      if (!addr) return "";
+      const box = addr.getBoundingClientRect();
+      const stop = bar.getBoundingClientRect().left - 8;
+      return Math.min(box.left + addr.scrollWidth, box.right) > stop ? Math.floor(stop - box.left) + "px" : "";
+    });
+    rows.forEach((row, i) => { if (limit[i]) row.style.setProperty("--addr-max", limit[i]); });
   }
   const overflows = (wraps) => wraps.some((w) => w.clientWidth && w.scrollWidth > w.clientWidth + 1);
   const kindCut = (wraps) => wraps.some((w) =>
@@ -3751,11 +3957,15 @@
       const grow = spare > kind ? (t.parentElement.clientWidth) / total : 1;
       let used = 0;
       const cells = [...t.tHead.rows[0].cells];
+      // The last one on screen: the rounding given to a hidden column was
+      // spread over the others, but not while a peer was open - its columns
+      // stood 1-3px off the other tables' (22.12.2026).
+      const last = cells.findLastIndex((th) => widths.get(colKey(th)) > 0);
       cells.forEach((th, i) => {
         const k = colKey(th);
         const base = k === "k-kind" ? (spare > kind ? kind : Math.max(KIND_MIN, spare)) : Math.ceil(widths.get(k));
-        // The last column takes the rounding, so the row ends at the card's edge.
-        const w = i === cells.length - 1 && grow > 1 ? t.parentElement.clientWidth - used : Math.floor(base * grow);
+        // It takes the rounding, so the row ends at the card's edge.
+        const w = i === last && grow > 1 ? t.parentElement.clientWidth - used : Math.floor(base * grow);
         used += w;
         th.style.width = w + "px";
       });
@@ -3771,14 +3981,34 @@
     fitWidth = window.innerWidth;
     clearTimeout(fitTimer); fitTimer = setTimeout(fitTables, 100);
   });
-  document.addEventListener("toggle", fitTables, true);
+  // Only a fold of the tables, or one around them, can change what fits: the
+  // dashboard's own folds (Pools, Details) were measuring all tables again
+  // after every refresh (review 16.12.2026).
+  document.addEventListener("toggle", (e) => {
+    const tables = document.getElementById("tables");
+    if (tables && e.target instanceof Element && (e.target.contains(tables) || tables.contains(e.target))) fitTables();
+  }, true);
 
 
   // ---------- start ----------
   setupPanZoom();
-  loadWorld()
-    .then(() => { if (state.data) renderMarkers(); })
-    .catch((e) => { state.worldError = "The world map could not be loaded: " + e.message; showError(state.worldError); });
+  // Asked again until it is there: a page opened while the app restarts (an
+  // update) kept the message, and no map, until it was reloaded (22.12.2026).
+  const WORLD_RETRY_MS = 10_000;
+  function startWorld() {
+    loadWorld()
+      .then(() => {
+        if (state.worldError) { state.worldError = ""; refresh(); }
+        if (state.data) renderMarkers();
+      })
+      .catch((e) => {
+        state.worldError = "The world map could not be loaded: " + e.message;
+        showError(state.worldError);
+        // Loaded but not drawn is no matter of asking again.
+        if (!state.world) setTimeout(startWorld, WORLD_RETRY_MS);
+      });
+  }
+  startWorld();
   startTicker();
   refresh();
   // A link to a section (#group-manual, #slot-fill): the browser looks for
@@ -3789,7 +4019,7 @@
     try { id = decodeURIComponent(id); } catch { /* a broken escape: taken as it stands */ }
     const wait = setInterval(() => {
       const el = document.getElementById(id);
-      if (!el || !document.querySelector("#tables tr[data-anchor]")) return;
+      if (!el || !document.querySelector("#tables:not([aria-busy]) > .group-card")) return;
       clearInterval(wait);
       requestAnimationFrame(() => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 8));
     }, 200);
