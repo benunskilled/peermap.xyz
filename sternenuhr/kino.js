@@ -12,7 +12,26 @@ const quality=el('quality'), notice=el('notice');
 const levels=Array.from(quality.querySelectorAll('button'));
 const nativeHls=video.canPlayType('application/vnd.apple.mpegurl');
 const master=el('master').href;
-let film, selected, pending, revision=0;
+let film, selected, pending, waitTimer, revision=0;
+const buffering='4K lädt … Der Film ist 271 MB groß. Für eine schnellere Wiedergabe wähle HD.';
+
+function stopWaiting(){
+  clearTimeout(waitTimer);
+  player.removeAttribute('data-loading');
+  if(notice.textContent===buffering)setNotice('');
+}
+
+function startWaiting(){
+  if(!player.open||selected!=='4k'||player.hasAttribute('data-loading'))return;
+  player.setAttribute('data-loading','');
+  waitTimer=setTimeout(()=>{
+    if(notice.hidden)setNotice(buffering);
+  },1500);
+}
+video.addEventListener('waiting',startWaiting);
+video.addEventListener('playing',stopWaiting);
+video.addEventListener('pause',()=>{if(video.readyState>=2)stopWaiting()});
+video.addEventListener('seeked',()=>{if(video.paused&&video.readyState>=2)stopWaiting()});
 
 function setNotice(text){
   notice.textContent=text;
@@ -27,7 +46,7 @@ function changeSource(level, state, message='', direct=false){
   const hls=ultra && nativeHls && !direct;
   const source=ultra?(hls?'stream4k/film.m3u8':master):film+'.mp4';
   for(const button of levels)button.setAttribute('aria-pressed',String(button.dataset.quality===level));
-  player.toggleAttribute('data-loading',true);
+  stopWaiting();
   el('error').hidden=true;
   el('error').querySelector('a').href=film+'.mp4';
   setNotice(message);
@@ -38,13 +57,13 @@ function changeSource(level, state, message='', direct=false){
     video.playbackRate=state.rate;
     pending=null;
   };
-  video.onloadeddata=()=>{if(token===revision)player.removeAttribute('data-loading')};
+  video.onloadeddata=()=>{if(token===revision&&video.paused&&!video.seeking)stopWaiting()};
   video.onerror=()=>{
     if(token!==revision||!player.open||!video.error)return;
     const resume=pending||{time:video.currentTime,playing:!video.paused,rate:video.playbackRate};
     if(hls){changeSource('4k',resume,'',true);return}
     if(ultra){changeSource('hd',resume,'4K konnte nicht geladen werden. HD ist wieder aktiv.');return}
-    player.removeAttribute('data-loading');
+    stopWaiting();
     setNotice('');
     el('error').hidden=false;
   };
@@ -53,6 +72,7 @@ function changeSource(level, state, message='', direct=false){
   video.preload='auto';
   video.src=source;
   video.load();
+  startWaiting();
   if(state.playing)video.play().catch(error=>{
     if(token===revision && error.name==='NotAllowedError')setNotice('Zum Fortsetzen bitte auf Wiedergabe drücken.');
   });
@@ -83,7 +103,7 @@ player.onclose=()=>{
   video.preload='none';
   video.load();
   pending=null;
-  player.removeAttribute('data-loading');
+  stopWaiting();
 };
 const images=[
  ['Leuchtfeuer','05','Der kupferne Leuchtturm leuchtet über den Dächern.'],
