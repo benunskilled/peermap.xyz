@@ -11,8 +11,8 @@
 <meta property="og:image" content="https://peermap.xyz/sternenuhr/vergleich/motiv-11.jpg">
 <meta name="theme-color" content="#050c14">
 <link rel="icon" href="stern.svg">
-<link rel="stylesheet" href="kino.css">
-<script src="kino.js" defer></script>
+<link rel="stylesheet" href="kino.css?v=4k1">
+<script src="kino.js?v=4k1" defer></script>
 </head>
 <body>
 <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
@@ -59,8 +59,14 @@
 </main>
 <footer><a href="/">← PeerMap</a><button class="dl" data-open="downloads"><svg><use href="#down"/></svg>Downloads</button></footer>
 <dialog id="player" aria-labelledby="filmtitle">
-<div class="topline"><h2 id="filmtitle">Die Sternenuhr</h2><button class="close" aria-label="Film schließen"><svg><use href="#x"/></svg></button></div>
+<div class="topline"><h2 id="filmtitle">Die Sternenuhr</h2>
+<div id="quality" role="group" aria-label="Bildqualität" hidden>
+<button type="button" data-quality="hd" aria-pressed="true" aria-label="HD, 1920 × 864" title="1920 × 864 · 25 MB">HD</button>
+<button type="button" data-quality="4k" aria-pressed="false" aria-label="4K, 3840 × 1728" title="Original · 3840 × 1728 · 271 MB">4K</button>
+</div>
+<button class="close" aria-label="Film schließen"><svg><use href="#x"/></svg></button></div>
 <video controls playsinline preload="none" aria-label="Film"></video>
+<p id="notice" role="status" hidden></p>
 <p id="error" hidden>Der Film konnte nicht geladen werden. <a href="film.mp4">MP4 direkt öffnen</a></p>
 </dialog>
 <dialog id="gallery" aria-labelledby="name">
@@ -71,7 +77,7 @@
 <dialog id="downloads" aria-labelledby="downloadtitle">
 <div class="topline"><h2 id="downloadtitle">Downloads</h2><button class="close" aria-label="Downloads schließen"><svg><use href="#x"/></svg></button></div>
 <div class="files">
-<a href="https://github.com/benunskilled/peermap.xyz/releases/download/sternenuhr-v1/sternenuhr-4k.mp4"><span>Die Sternenuhr <small>3840 × 1728 · MP4 · 271 MB</small></span></a>
+<a id="master" href="https://github.com/benunskilled/peermap.xyz/releases/download/sternenuhr-v1/sternenuhr-4k.mp4"><span>Die Sternenuhr <small>3840 × 1728 · MP4 · 271 MB</small></span></a>
 <a href="film.mp4" download="Die Sternenuhr.mp4"><span>Die Sternenuhr kompakt<small>1920 × 864 · MP4 · 25 MB</small></span></a>
 <a href="nachtbahn.mp4" download="Nachtbahn.mp4"><span>Nachtbahn<small>1920 × 864 · MP4 · 36 MB</small></span></a>
 <a href="bilder/saphirglas.png" download><span>Saphirglas<small>Blender Cycles · PNG · 4 MB</small></span></a>

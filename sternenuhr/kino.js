@@ -8,19 +8,83 @@ for(const dialog of document.querySelectorAll('dialog')){
     if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
   });
 }
-for(const button of document.querySelectorAll('[data-film]')){
+const quality=el('quality'), notice=el('notice');
+const levels=Array.from(quality.querySelectorAll('button'));
+const nativeHls=video.canPlayType('application/vnd.apple.mpegurl');
+const master=el('master').href;
+let film, selected, pending, revision=0;
+
+function setNotice(text){
+  notice.textContent=text;
+  notice.hidden=!text;
+}
+
+function changeSource(level, state, message='', direct=false){
+  const token=++revision;
+  selected=level;
+  pending=state;
+  const ultra=level==='4k';
+  const hls=ultra && nativeHls && !direct;
+  const source=ultra?(hls?'stream4k/film.m3u8':master):film+'.mp4';
+  for(const button of levels)button.setAttribute('aria-pressed',String(button.dataset.quality===level));
+  player.toggleAttribute('data-loading',true);
+  el('error').hidden=true;
+  el('error').querySelector('a').href=film+'.mp4';
+  setNotice(message);
+
+  video.onloadedmetadata=()=>{
+    if(token!==revision || !video.readyState)return;
+    if(state.time>0)video.currentTime=Math.min(state.time,video.duration);
+    video.playbackRate=state.rate;
+    pending=null;
+  };
+  video.onloadeddata=()=>{if(token===revision)player.removeAttribute('data-loading')};
+  video.onerror=()=>{
+    if(token!==revision||!player.open||!video.error)return;
+    const resume=pending||{time:video.currentTime,playing:!video.paused,rate:video.playbackRate};
+    if(hls){changeSource('4k',resume,'',true);return}
+    if(ultra){changeSource('hd',resume,'4K konnte nicht geladen werden. HD ist wieder aktiv.');return}
+    player.removeAttribute('data-loading');
+    setNotice('');
+    el('error').hidden=false;
+  };
+  // Keep the same media element for mute and volume. Start within the click
+  // gesture so browsers that require user activation can resume playback.
+  video.preload='auto';
+  video.src=source;
+  video.load();
+  if(state.playing)video.play().catch(error=>{
+    if(token===revision && error.name==='NotAllowedError')setNotice('Zum Fortsetzen bitte auf Wiedergabe drücken.');
+  });
+}
+
+for(const button of levels){
   button.onclick=()=>{
-    const film=button.dataset.film;
-    el('filmtitle').textContent=film==='film'?'Die Sternenuhr':'Nachtbahn';
-    el('error').hidden=true;
-    video.src=film+'.mp4';
-    el('error').querySelector('a').href=video.src;
-    player.showModal();
-    video.play().catch(()=>{if(video.error)el('error').hidden=false});
+    if(button.dataset.quality===selected)return;
+    const state=pending||{time:video.currentTime,playing:!video.paused,rate:video.playbackRate};
+    changeSource(button.dataset.quality,state);
   };
 }
-video.onerror=()=>{if(player.open)el('error').hidden=false};
-player.onclose=()=>{video.pause(); video.removeAttribute('src'); video.load()};
+for(const button of document.querySelectorAll('[data-film]')){
+  button.onclick=()=>{
+    film=button.dataset.film;
+    el('filmtitle').textContent=film==='film'?'Die Sternenuhr':'Nachtbahn';
+    quality.hidden=film!=='film';
+    player.showModal();
+    changeSource('hd',{time:0,playing:true,rate:1});
+  };
+}
+player.onclose=()=>{
+  if(player.open)return;
+  revision++;
+  video.onerror=video.onloadedmetadata=video.onloadeddata=null;
+  video.pause();
+  video.removeAttribute('src');
+  video.preload='none';
+  video.load();
+  pending=null;
+  player.removeAttribute('data-loading');
+};
 const images=[
  ['Leuchtfeuer','05','Der kupferne Leuchtturm leuchtet über den Dächern.'],
  ['Uhrwerk','01','Eine blaue Glaskugel im Innern der Sternenuhr.'],
