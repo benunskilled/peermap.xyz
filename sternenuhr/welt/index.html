@@ -1,0 +1,49 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><link rel="icon" href="../stern.svg"><title>Leviathan · Die Sternenuhr</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#05121c;color:white;font:14px -apple-system,system-ui,sans-serif;overflow:hidden}canvas{width:100vw;height:100dvh;display:block;touch-action:none}#panel{position:fixed;bottom:0;left:0;right:0;padding:92px 4.1vw 24px;background:linear-gradient(transparent,rgba(0,7,14,.86) 67%,#010811f7);transition:opacity .45s;pointer-events:none}nav,.line{display:flex;align-items:center;gap:25px;pointer-events:auto}b{color:#ffebbe;font:500 19px Georgia;letter-spacing:.23em;flex:1}
+button{color:#eaf3fb;cursor:pointer;background:transparent;border:0;font:inherit;padding:9px 0}button:hover,button:focus-visible,button[data-active]{color:#ffce86}button[data-active]::before{content:'✦';position:absolute;transform:translateX(-1.3em)}.line{gap:16px}input{width:100%;margin:12px 0;accent-color:#ffcd83;height:3px;cursor:pointer}time{font-size:12px;font-variant-numeric:tabular-nums;color:#f8e0b7}
+#chapters{justify-content:space-between;margin:0 12px;gap:12px}#chapters button{font-size:12px;letter-spacing:.045em}#chapters span{font-variant-numeric:tabular-nums;opacity:.73;margin-right:.65em;font-size:11px}
+@media(max-width:720px){b{font-size:13px;letter-spacing:.08em}nav{gap:11px}button{font-size:12px}#chapters span,#full{display:none}#chapters button{font-size:11px;letter-spacing:0}#panel{padding-bottom:10px}}@media(max-width:430px){#chapters button::before{display:none}#chapters{margin:0;gap:6px}b{font-size:11px;letter-spacing:.03em}#chapters button{font-size:10px}}
+body{background:#02090f}canvas{position:absolute;left:50%;transform:translateX(-50%)}#panel{padding:9px 4vw 13px;background:#02090f;border-top:1px solid #162937}#rail[aria-pressed=true]{color:#ffcd83}
+@media(max-width:850px){nav{gap:15px}#chapters span{display:none}b{font-size:15px;letter-spacing:.13em}}
+@media(max-width:630px){nav{gap:12px;justify-content:space-between}#panel nav b{display:none}#chapters{margin:0;gap:4px}#chapters button:before{display:none}#chapters button{font-size:10px}#panel{padding:4px 3vw 7px}}
+@media(max-height:450px){#panel{padding:0 3vw 3px}#chapters{display:none}#panel button{padding:5px 0}#bar{margin:6px 0}}
+#back{position:fixed;top:max(env(safe-area-inset-top),12px);left:3vw;padding:9px 14px;text-decoration:none;font:14px system-ui;color:#f8e3b4;background:#030c15c9;border:1px solid #ecca8e50;border-radius:4px;z-index:5}
+#load{position:fixed;inset:0;text-align:center;display:grid;place-content:center;background:linear-gradient(#040a1488,#040a14ed),url(../bilder/finsternis1920.webp) center/cover;gap:12px;font:22px Georgia;color:#ffebbe;z-index:4;padding:20px}
+#load p{font:15px/1.5 system-ui;color:white;margin:auto;max-width:38ch}#load a{color:#ffebbe}
+@media(max-width:450px){#chapters{overflow-x:auto;gap:12px;justify-content:flex-start}#chapters button{white-space:nowrap}#panel nav{gap:7px}#panel button{white-space:nowrap}}
+</style>
+<canvas aria-label="Die Sternenuhr – interaktive Kamerafahrt über die Walstadt"></canvas>
+<div id="panel"><nav><b>DIE STERNENUHR</b><button id="audio">Ton an</button><button id="rail">Nachtbahn</button><button id="mode">Frei erkunden</button><button id="play">Pause</button><button id="full">Vollbild</button></nav>
+<div class="line"><time id="elapsed">00:00</time><input type="range" min="0" max="35.99" value="0" step=".01" id="bar" aria-label="Filmposition"><time>00:36</time></div>
+<nav id="chapters" aria-label="Kapitel"><button data-at="0"><span>00:00</span>Uhrwerk</button><button data-at="4.25"><span>00:04</span>Funke</button><button data-at="10.5"><span>00:10</span>Leuchtfeuer</button><button data-at="17"><span>00:17</span>Walstadt</button><button data-at="22"><span>00:22</span>Begegnung</button><button data-at="32"><span>00:32</span>Finsternis</button></nav></div>
+
+<a id="back" href="../">← Zur Filmseite</a>
+<div id="load" role="status">Die Walstadt wird geladen …<p id="status"></p></div>
+<script type="module">
+const loading=document.getElementById('load');
+try{
+  if(!document.createElement('canvas').getContext('webgl2'))throw Error("WebGL 2");
+  const file=async path=>{const r=await fetch(path);if(!r.ok)throw Error(path);return r};
+  Object.assign(window,{skyData:'Himmel.png',paintData:'Patina.png',soundData:'Ton.m4a',tramData:'Nachtbahn.m4a'});
+  const [meta,hull]=await Promise.all([file('Hull.json').then(r=>r.json()),file('Hull.bin')]);
+  window.geometryInfo=meta;
+  const total=Number(hull.headers.get("Content-Length"));
+  if(total && hull.body && !hull.headers.has("Content-Encoding")){
+    const reader=hull.body.getReader(), data=new Uint8Array(total);let offset=0;
+    for(;;){
+      const {value,done}=await reader.read();if(done)break;
+      data.set(value,offset);offset+=value.byteLength;
+      document.querySelector('#status').textContent='3D-Modell · '+Math.floor(100*offset/total)+' %';
+    }
+    if(offset!==total)throw Error('Download');
+    window.hullData=data.buffer;
+  }else window.hullData=await hull.arrayBuffer();
+  document.querySelector('#status').textContent='Licht und Materialien werden vorbereitet';
+  await import('./stadt.js');
+  requestAnimationFrame(()=>loading.remove());
+}catch(e){
+  loading.innerHTML='Die 3D-Welt konnte nicht starten.<p>Prüfe deine Verbindung und ob dein Browser WebGL 2 unterstützt.</p><p><a href="./">Erneut laden</a> · <a href="../">Zum Film</a></p>';
+  console.error(e);
+}
+</script></html>

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><link rel="icon" href="../stern.svg"><title>Die Sternenuhr · Lichtvergleich</title>
+<style>
+:root{color-scheme:dark;--base:#071017;--fg:#f9f4e9;--pale:#a9bcc7;--gold:#ecca8e;--line:#283d48}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--fg);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif}main{width:min(94vw,calc((100svh - 260px) * 2.222),2000px);min-width:min(94vw,860px);margin:clamp(12px,3.8vh,48px) auto}
+header,nav,footer,.group{display:flex;align-items:center}header,nav,footer{justify-content:space-between}
+header{margin-bottom:18px}.group{gap:14px}h1{font:400 clamp(23px,2.1vw,38px)/1.1 Georgia,serif;letter-spacing:-.03em;margin:0}header p{font-size:11px;text-transform:uppercase;letter-spacing:.23em;color:var(--gold);margin:0 0 6px}
+button{color:inherit;background:transparent;font:inherit;border:0;cursor:pointer;padding:9px 12px;transition:background .15s,color .15s;border-radius:4px}button:hover{color:white;background:#193341}button:focus-visible,input:focus-visible{outline:2px solid #ffd69f;outline-offset:3px}
+#controls{flex:none;gap:7px}#controls button{border:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums;min-width:42px}
+button[aria-pressed=true],#controls button[aria-pressed=true]{color:var(--gold);border-color:#b29467;background:#252723}
+nav{border-top:1px solid var(--line);gap:10px;padding:12px 0;overflow:auto;scrollbar-width:none;white-space:nowrap}nav button{font-size:14px;color:var(--pale)}nav i{font:11px ui-monospace,Menlo,monospace;color:#718d9e;margin-right:8px}nav button[aria-pressed=true] i{color:var(--gold)}
+#stage{--divider:50%;aspect-ratio:20/9;position:relative;overflow:hidden;background:#020608;isolation:isolate;touch-action:none;user-select:none;cursor:ew-resize}
+.layer,#range{position:absolute;inset:0;width:100%;height:100%;margin:0}.layer{pointer-events:none;overflow:hidden}.layer img{width:100%;height:100%;display:block;position:absolute;transform-origin:center}
+#new{clip-path:inset(0 0 0 var(--divider))}
+#range{appearance:none;opacity:0;cursor:inherit}#split{position:absolute;top:0;bottom:0;left:var(--divider);width:2px;transform:translateX(-1px);background:#fff5e0;box-shadow:0 0 5px #0006;pointer-events:none}
+#split b{position:absolute;top:50%;transform:translate(-50%,-50%);background:var(--fg);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;box-shadow:0 2px 6px #0004}
+#split svg{width:24px;stroke:#0c1a21;fill:none;stroke-width:1.75}#range:focus-visible+#split b{outline:4px solid #e8ba74}
+.label{position:absolute;top:14px;left:14px;font-weight:550;font-size:12px;letter-spacing:.03em;padding:6px 11px;background:#051019c9;border-radius:3px;pointer-events:none}.label.right{left:auto;right:14px;color:#ffe0a6}
+footer{padding-top:14px;gap:18px}footer p{color:#c6d6de;font-size:14px;margin:0;max-width:76ch}#frame{color:var(--gold);font:12px ui-monospace,Menlo,monospace;white-space:nowrap}aside{font-size:12px;color:#90aab9;padding:14px 0 0}
+#stage.zoom{cursor:grab}#stage.zoom:active{cursor:grabbing}
+@media(max-width:770px){main{margin-top:22px}header{flex-wrap:wrap;gap:16px;margin-bottom:12px}nav{gap:1px}nav button{font-size:13px}#controls button{padding:7px 10px}.sigil{width:34px}.label{top:6px;left:6px;font-size:10px;padding:4px 7px}.label.right{right:6px}#split b{width:28px;height:28px}footer{align-items:flex-start;flex-direction:column-reverse;gap:10px}footer p{font-size:13px}}
+@media(max-width:755px){nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}nav button{padding:8px 2px;text-align:left}nav i{font-size:10px;margin-right:4px}nav button{font-size:12px}#stage{min-height:0}header .group:last-child{width:100%;justify-content:space-between}}
+</style></head>
+<body><main>
+<a style="color:#ecca8e;display:inline-block;margin-bottom:18px;text-decoration:none" href="../">← Zur Filmseite</a><header><div class="group"><svg class="sigil" width="52" height="52" viewBox="0 0 64 64" fill="none" stroke="#ecca8e"><circle cx="32" cy="32" r="26"/><circle cx="32" cy="32" r="22" stroke-dasharray="1 3.61"/><path d="M32 1L35 27L58 32L35 35L32 63L29 35L6 32L29 27Z"/><circle cx="32" cy="32" r="7" fill="#071017"/><circle cx="32" cy="32" r="2" fill="#ecca8e"/></svg><div><p>Lichtvergleich</p><h1>Die Sternenuhr</h1></div></div>
+<div class="group" id="controls"><button aria-pressed="true" data-z="1">Gesamtbild</button><button data-z="2" aria-pressed="false">2×</button><button data-z="4" aria-pressed="false">4×</button><button id="whole" title="Seiten wechseln" aria-label="Seiten wechseln">⇄</button></div></header>
+<nav aria-label="Bildmotiv"></nav>
+<div id="stage"><div class="layer"><img alt="" id="a"></div><div class="layer" id="new"><img id="b" alt=""></div>
+<span id="left" class="label">Vorher</span><span id="right" class="label right">Nachher</span>
+<input id="range" min="0" max="1000" type="range" value="500" aria-label="Bildteilung verschieben" step="1">
+<div id="split"><b><svg viewBox="0 0 24 24"><path d="M9 6l-6 6 6 6m6-12 6 6-6 6"/></svg></b></div></div>
+<footer><p id="caption"></p><span id="frame"></span></footer>
+<aside>Ziehe die Trennlinie für den Vergleich. In der Vergrößerung kannst du den Bildausschnitt daneben verschieben.</aside>
+</main><script>
+const pictures=[["Uhrwerk", 34, "Die Laternen spiegeln sich in der Glaskugel. Hinter den Speichen fallen die Schatten der Zahnräder auf das Zifferblatt.", 0.55, 0.47, "motiv-00.jpg", "motiv-01.jpg"], ["Funke", 132, "Der Lichtpunkt über dem Zifferblatt beleuchtet auf seiner Bahn das umliegende Messing.", 0.48, 0.43, "motiv-02.jpg", "motiv-03.jpg"], ["Leuchtturm", 276, "An der Kuppel treffen die warmen Reflexe der Lichtquelle auf das kühle Himmelslicht.", 0.5, 0.36, "motiv-04.jpg", "motiv-05.jpg"], ["Nachtbahn", 48, "Die beleuchteten Abteile werfen einen warmen Lichtschein auf Räder und Schienen.", 0.46, 0.63, "motiv-06.jpg", "motiv-07.jpg"], ["Rumpf", 486, "Das Fachwerk der Bahn zeichnet sich auf dem Lack ab. Um das Auge liegen jetzt mehrere gefräste Messingringe.", 0.479, 0.59, "motiv-08.jpg", "motiv-09.jpg"], ["Finsternis", 782, "Aus der Ferne sind die kühlen Konturen der Wale und die warmen Fenster der Stadt gut zu unterscheiden.", 0.47, 0.43, "motiv-10.jpg", "motiv-11.jpg"]];
+const el=id=>document.getElementById(id);
+const scene=el('stage'),range=el('range'),nav=document.querySelector('nav');
+let index=0,flip=false,zoom=1,x=0,y=0,drag=null;
+const clamp=(v,b)=>Math.max(-b,Math.min(v,b));
+function draw(){
+ const bound=(zoom-1)/2;
+ x=clamp(x,bound);y=clamp(y,bound);
+ for(let img of [el('a'),el('b')])img.style.transform='translate('+x*100+'%,'+y*100+'%) scale('+zoom+')';
+ scene.classList.toggle('zoom',zoom>1);
+ for(let b of document.querySelectorAll('[data-z]'))b.setAttribute('aria-pressed',+b.dataset.z===zoom);
+}
+function lens(z){zoom=z;x=(.5-pictures[index][3])*zoom;y=(.5-pictures[index][4])*zoom;draw()}
+function position(v){range.value=Math.max(0,Math.min(1000,v));scene.style.setProperty('--divider',range.value/10+'%');el('left').style.visibility=range.value>160?'visible':'hidden';el('right').style.visibility=range.value<840?'visible':'hidden'}
+function loadImage(){
+ let data=pictures[index];el('a').src=data[flip?6:5];el('b').src=data[flip?5:6];
+ el('left').textContent=flip?'Nachher':'Vorher';el('right').textContent=flip?'Vorher':'Nachher';
+ el('caption').textContent=data[2];el('frame').textContent='Bild '+String(data[1]+1).padStart(3,'0')+'  ·  '+(data[1]/24).toFixed(2).replace('.',',')+' s';
+ [...nav.children].forEach((b,i)=>b.setAttribute('aria-pressed',i===index))
+}
+pictures.forEach((v,i)=>{const b=document.createElement('button');b.innerHTML='<i>0'+(i+1)+'</i>'+v[0];b.onclick=()=>{index=i;loadImage();lens(zoom);position(500)};nav.append(b)});
+for(const b of document.querySelectorAll('[data-z]')) b.onclick=()=>lens(+b.dataset.z);
+el('whole').onclick=()=>{flip=!flip;loadImage()};
+range.oninput=()=>position(range.value);
+scene.addEventListener('pointerdown',e=>{e.preventDefault();const box=scene.getBoundingClientRect();const u=(e.clientX-box.x)/box.width;drag={pan:zoom>1&&Math.abs(u-range.value/1000)*box.width>26,box,m:e.clientX,n:e.clientY,x,y};scene.setPointerCapture(e.pointerId);if(!drag.pan)position(u*1000)});
+scene.addEventListener('pointermove',e=>{if(!drag)return;const d=drag;if(d.pan){x=d.x+(e.clientX-d.m)/d.box.width;y=d.y+(e.clientY-d.n)/d.box.height;draw()}else position(1000*(e.clientX-d.box.x)/d.box.width)});
+scene.onlostpointercapture=()=>drag=null;
+loadImage();lens(1);
+</script></body></html>

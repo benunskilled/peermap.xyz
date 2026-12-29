@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Die Sternenuhr · Leviathan</title>
+<meta name="description" content="Ein mechanischer Wal trägt eine Stadt durch die Nacht. Sieh beide Kurzfilme an und fliege selbst durch die Walstadt.">
+<meta property="og:title" content="Die Sternenuhr · Leviathan">
+<meta property="og:description" content="Zwei Kurzfilme und eine interaktive Welt über den Wolken.">
+<meta property="og:image" content="https://peermap.xyz/sternenuhr/vergleich/motiv-11.jpg">
+<meta name="theme-color" content="#050c14">
+<link rel="icon" href="stern.svg">
+<link rel="stylesheet" href="kino.css">
+<script src="kino.js" defer></script>
+</head>
+<body>
+<svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 3.8q0-1.6 1.5-.8L21 11.2q1.2.8 0 1.6L7.5 21q-1.5.8-1.5-.8Z" stroke="none" fill="currentColor"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+<symbol id="cube" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7L12 2Zm0 20V12l9-5M3 7l9 5"/></symbol>
+<symbol id="split" viewBox="0 0 24 24"><path d="M12 2v20M8 5H3v14h5m8-14h5v14h-5M6 12h2m8 0h2"/></symbol>
+<symbol id="zoom" viewBox="0 0 24 24"><path d="M10 4H4v6m16 0V4h-6M4 14v6h6m4 0h6v-6"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+</svg>
+<header>
+<a class="brand" href="./"><img src="stern.svg" alt="" width="42" height="42">Leviathan</a>
+<nav aria-label="Hauptmenü">
+<a href="welt/">3D-Welt</a><a href="vergleich/">Lichtvergleich</a>
+<button class="dl" data-open="downloads"><svg><use href="#down"/></svg>Downloads</button>
+</nav>
+</header>
+<main>
+<section class="hero" aria-labelledby="titel">
+<img class="panorama" fetchpriority="high" src="bilder/finsternis1920.webp" srcset="bilder/finsternis960.webp 960w, bilder/finsternis1920.webp 1920w, bilder/finsternis3000.webp 3000w" sizes="(max-width:760px) 140vw,100vw" alt="Zwei mechanische Wale unter einer Sonnenfinsternis. Auf dem Rücken des großen Wals leuchten die Fenster einer Stadt.">
+<div class="intro">
+<p class="kicker"><i></i>Kurzfilm <span>✦</span> 00:36</p>
+<h1 id="titel">Die Sternenuhr</h1>
+<p class="story">Auf dem Rücken eines mechanischen Wals reist eine kleine Stadt durch die Nacht.</p>
+<div class="actions">
+<button class="primary" data-film="film"><svg><use href="#play"/></svg>Film abspielen</button>
+<a class="secondary" href="welt/"><svg><use href="#cube"/></svg>3D-Welt erkunden</a>
+</div>
+</div>
+</section>
+<section class="more" aria-labelledby="more">
+<h2 id="more">Die Walstadt entdecken</h2>
+<div class="grid">
+<button class="tile" data-film="nachtbahn"><span class="still"><img src="bilder/nachtbahn960.webp" alt=""><svg><use href="#play"/></svg></span>
+<strong>Nachtbahn</strong><small>Bonusfilm · 00:14</small></button>
+<a class="tile" href="welt/"><span class="still"><img src="bilder/rumpf960.webp" alt=""><svg><use href="#cube"/></svg></span>
+<strong>Freier Flug</strong><small>Interaktive 3D-Welt</small></a>
+<a class="tile" href="vergleich/"><span class="still"><img src="bilder/uhrwerk960.webp" alt=""><svg><use href="#split"/></svg></span>
+<strong>Lichtvergleich</strong><small>Vorher und nachher · 6 Motive</small></a>
+<button class="tile" data-open="gallery"><span class="still"><img src="bilder/leuchtfeuer960.webp" alt=""><svg><use href="#zoom"/></svg></span>
+<strong>Standbilder</strong><small>5 Filmszenen und Saphirglas</small></button>
+</div>
+</section>
+</main>
+<footer><a href="/">← PeerMap</a><button class="dl" data-open="downloads"><svg><use href="#down"/></svg>Downloads</button></footer>
+<dialog id="player" aria-labelledby="filmtitle">
+<div class="topline"><h2 id="filmtitle">Die Sternenuhr</h2><button class="close" aria-label="Film schließen"><svg><use href="#x"/></svg></button></div>
+<video controls playsinline preload="none" aria-label="Film"></video>
+<p id="error" hidden>Der Film konnte nicht geladen werden. <a href="film.mp4">MP4 direkt öffnen</a></p>
+</dialog>
+<dialog id="gallery" aria-labelledby="name">
+<div class="topline"><h2 id="name">Leuchtfeuer</h2><button class="close" aria-label="Galerie schließen"><svg><use href="#x"/></svg></button></div>
+<img id="picture" alt="">
+<div class="gallerybar"><button id="prev" aria-label="Voriges Bild">←</button><span id="counter" aria-live="polite"></span><button id="next" aria-label="Nächstes Bild">→</button><a id="save" download><svg><use href="#down"/></svg>Original</a></div>
+</dialog>
+<dialog id="downloads" aria-labelledby="downloadtitle">
+<div class="topline"><h2 id="downloadtitle">Downloads</h2><button class="close" aria-label="Downloads schließen"><svg><use href="#x"/></svg></button></div>
+<div class="files">
+<a href="https://github.com/benunskilled/peermap.xyz/releases/download/sternenuhr-v1/sternenuhr-4k.mp4"><span>Die Sternenuhr <small>3840 × 1728 · MP4 · 271 MB</small></span></a>
+<a href="film.mp4" download="Die Sternenuhr.mp4"><span>Die Sternenuhr kompakt<small>1920 × 864 · MP4 · 25 MB</small></span></a>
+<a href="nachtbahn.mp4" download="Nachtbahn.mp4"><span>Nachtbahn<small>1920 × 864 · MP4 · 36 MB</small></span></a>
+<a href="bilder/saphirglas.png" download><span>Saphirglas<small>Blender Cycles · PNG · 4 MB</small></span></a>
+<a href="https://github.com/benunskilled/peermap.xyz/releases/download/sternenuhr-v1/sternenuhr.blend"><span>Blender-Projekt<small>Animierte Szene · BLEND · 34 MB</small></span></a>
+<a href="https://github.com/benunskilled/peermap.xyz/releases/download/sternenuhr-v1/quellen.zip"><span>Quellcode und Materialien<small>Mit Anleitung · ZIP · 16 MB</small></span></a>
+<a href="https://github.com/benunskilled/peermap.xyz/releases/download/sternenuhr-v1/sternenuhr-offline.zip"><span>Offline-Paket<small>Beide Filme in 1920 × 864, 3D-Welt, Lichtvergleich, Bilder und Projektdateien · ZIP · 161 MB</small></span></a>
+</div>
+</dialog>
+</body></html>
